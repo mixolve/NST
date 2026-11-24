@@ -1,0 +1,13 @@
+MADE BY MIXOLVE
+
+[WEB](https://mixolve.cc/)
+
+VIBECODED. V:01
+
+[MANUAL](nst://manual)
+
+[LICENSES](nst://licenses)
+
+
+
+FEEDBACK, SUGGESTIONS, ANYTHING: MIXOLVE@GMAIL.COM (RU/ENG)
