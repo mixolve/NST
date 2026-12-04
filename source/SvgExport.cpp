@@ -1,4 +1,5 @@
 #include "SvgExport.h"
+#include "Controls.h"
 #include "ParameterControl.h"
 #include "NumericValueBox.h"
 #include <algorithm>
@@ -171,10 +172,9 @@ public:
         const auto row = isParameterRow(component);
         const auto parentIsRow = component.getParentComponent() != nullptr && isParameterRow(*component.getParentComponent());
         const auto value = dynamic_cast<NumericValueBox*>(&component) != nullptr
-            || dynamic_cast<juce::ComboBox*>(&component) != nullptr
+            || dynamic_cast<nst::ui::ChoiceControl*>(&component) != nullptr
+            || dynamic_cast<nst::ui::TextParameter*>(&component) != nullptr
             || dynamic_cast<juce::TextEditor*>(&component) != nullptr;
-        const auto comboLabel = dynamic_cast<juce::Label*>(&component) != nullptr
-            && dynamic_cast<juce::ComboBox*>(component.getParentComponent()) != nullptr;
         auto parameterContext = parameterId.isNotEmpty() ? parameterId : parentParameterId;
         if (row && parameterContext.isEmpty()) parameterContext = rowTitle(component);
         juce::String identifier = parameterId;
@@ -188,25 +188,28 @@ public:
         }
         else if (auto* button = dynamic_cast<juce::Button*>(&component))
         {
-            role = parentIsRow && parameterId.isEmpty() ? "label" : "button";
+            const auto inlineAction = dynamic_cast<nst::ui::InlineActionButton*>(button) != nullptr;
+            role = parentIsRow && parameterId.isEmpty() && !inlineAction ? "label" : "button";
             if (role == "label") identifier = parameterContext + "-label";
+            if (inlineAction && parameterContext.isNotEmpty())
+                identifier = parameterContext + "-" + button->getButtonText();
             if (identifier.isEmpty()) identifier = component.getName();
             if (identifier.isEmpty()) identifier = component.getComponentID();
             if (identifier.isEmpty()) identifier = button->getButtonText();
             if (identifier.isEmpty()) identifier = "button";
         }
-        else if (auto* label = dynamic_cast<juce::Label*>(&component); label != nullptr && !comboLabel)
+        else if (auto* label = dynamic_cast<juce::Label*>(&component); label != nullptr)
         {
             role = "label";
             identifier = component.getName().isNotEmpty() ? component.getName() : label->getText();
         }
-        else if (!comboLabel && parentParameterId.isEmpty())
+        else if (parentParameterId.isEmpty())
         {
             identifier = component.getName();
             if (identifier.isEmpty()) identifier = component.getComponentID();
         }
         const auto generic = role.isEmpty();
-        const auto structuralContainer = comboLabel || identifier.isEmpty()
+        const auto structuralContainer = identifier.isEmpty()
             || (generic && isStructuralIdentifier(identifier));
         juce::XmlElement group("g");
         if (!structuralContainer)

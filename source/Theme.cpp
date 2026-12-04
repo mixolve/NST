@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace nst::ui
 {
@@ -13,8 +14,8 @@ namespace
 juce::Typeface::Ptr uiTypeface()
 {
     static const auto typeface = juce::Typeface::createSystemTypefaceFor(
-        BinaryData::IosevkaCharonMonoMedium_ttf,
-        static_cast<size_t>(BinaryData::IosevkaCharonMonoMedium_ttfSize));
+        BinaryData::IosevkaCharonMonoBold_ttf,
+        static_cast<size_t>(BinaryData::IosevkaCharonMonoBold_ttfSize));
     return typeface;
 }
 
@@ -31,11 +32,74 @@ bool isMouseHovering(const juce::Component& component) noexcept
     return false;
 }
 
+void paintTileRail(juce::Graphics& g, juce::Rectangle<int> rail, juce::Rectangle<int> marker,
+                   bool enabled, bool interacting, bool hovered)
+{
+    g.setColour(light);
+    g.fillRect(rail.withY(rail.getCentreY()).withHeight(lineWidth));
+    g.setColour(!enabled ? disabled : interacting ? white : hovered ? panelBackground : light);
+    g.fillRect(marker);
+}
+
+bool drawTileCaption(juce::Graphics& g, const juce::String& source, juce::Rectangle<int> bounds)
+{
+    if (bounds.isEmpty()) return false;
+
+    auto text = uppercaseText(source);
+    auto type = font();
+    const auto lineHeight = juce::jmin(juce::roundToInt(type.getHeight()), bounds.getHeight());
+    type = type.withHeight(static_cast<float>(lineHeight));
+    const auto maxLines = juce::jlimit(1, 2, bounds.getHeight() / lineHeight);
+    if (maxLines > 1 && !text.containsChar('\n'))
+    {
+        const auto compound = text.containsChar('-') && juce::CharacterFunctions::isLetter(text[0]);
+        const auto words = juce::StringArray::fromTokens(compound ? text.replaceCharacter('-', ' ') : text, " ", "");
+        if (words.size() > 1 && (compound || getTextPixelWidth(type, text) > bounds.getWidth()))
+        {
+            auto bestWidth = std::numeric_limits<int>::max();
+            for (int split = 1; split < words.size(); ++split)
+            {
+                const auto left = words.joinIntoString(" ", 0, split);
+                const auto right = words.joinIntoString(" ", split);
+                const auto width = juce::jmax(getTextPixelWidth(type, left), getTextPixelWidth(type, right));
+                if (width < bestWidth)
+                {
+                    bestWidth = width;
+                    text = left + "\n" + right;
+                }
+            }
+        }
+    }
+
+    const auto lines = juce::StringArray::fromLines(text);
+    const auto count = juce::jmin(maxLines, lines.size());
+    auto y = bounds.getCentreY() - count * lineHeight / 2;
+    auto scrolling = false;
+    g.setFont(type);
+    for (int index = 0; index < count; ++index)
+    {
+        const auto line = bounds.withY(y).withHeight(lineHeight);
+        scrolling = drawLoopingText(g, lines[index], line, type) || scrolling;
+        y += lineHeight;
+    }
+    return scrolling;
+}
+
+juce::Colour tileCaptionFill(bool enabled, bool active, bool hovered)
+{
+    return !enabled ? disabled : active ? white : hovered ? panelBackground : light;
+}
+
+juce::Colour tileCaptionInk(bool enabled, bool active, bool hovered)
+{
+    return enabled && !active && hovered ? white : background;
+}
+
 juce::Font font()
 {
     if (auto typeface = uiTypeface())
         return juce::Font(juce::FontOptions(typeface).withHeight(fontSize));
-    return juce::Font(juce::FontOptions("Iosevka Charon Mono", "Medium", fontSize));
+    return juce::Font(juce::FontOptions("Iosevka Charon Mono", "Bold", fontSize));
 }
 
 juce::Image loadTablerIcon(const juce::String& iconName,float pointSize)
@@ -66,39 +130,33 @@ LookAndFeel::LookAndFeel()
     setColour(juce::TextButton::buttonColourId, dark);
     setColour(juce::TextButton::buttonOnColourId, light);
     setColour(juce::TextButton::textColourOffId, white);
-    setColour(juce::TextButton::textColourOnId, black);
+    setColour(juce::TextButton::textColourOnId, background);
     setColour(juce::ToggleButton::textColourId, white);
     setColour(juce::ToggleButton::tickColourId, white);
     setColour(juce::ToggleButton::tickDisabledColourId, light);
 
-    setColour(juce::Slider::backgroundColourId, black);
+    setColour(juce::Slider::backgroundColourId, background);
     setColour(juce::Slider::trackColourId, dark);
     setColour(juce::Slider::thumbColourId, white);
     setColour(juce::Slider::textBoxTextColourId, white);
-    setColour(juce::Slider::textBoxBackgroundColourId, black);
+    setColour(juce::Slider::textBoxBackgroundColourId, background);
     setColour(juce::Slider::textBoxHighlightColourId, light);
     setColour(juce::Slider::textBoxOutlineColourId, light);
 
     setColour(juce::TextEditor::backgroundColourId, dark);
     setColour(juce::TextEditor::textColourId, white);
     setColour(juce::TextEditor::highlightColourId, light);
-    setColour(juce::TextEditor::highlightedTextColourId, black);
+    setColour(juce::TextEditor::highlightedTextColourId, background);
     setColour(juce::TextEditor::outlineColourId, light);
     setColour(juce::TextEditor::focusedOutlineColourId, light);
-    setColour(juce::TextEditor::shadowColourId, black);
+    setColour(juce::TextEditor::shadowColourId, background);
     setColour(juce::CaretComponent::caretColourId, white);
 
-    setColour(juce::ComboBox::backgroundColourId, dark);
-    setColour(juce::ComboBox::textColourId, white);
-    setColour(juce::ComboBox::outlineColourId, light);
-    setColour(juce::ComboBox::buttonColourId, dark);
-    setColour(juce::ComboBox::arrowColourId, white);
-    setColour(juce::ComboBox::focusedOutlineColourId, light);
-    setColour(juce::PopupMenu::backgroundColourId, black);
+    setColour(juce::PopupMenu::backgroundColourId, background);
     setColour(juce::PopupMenu::textColourId, white);
     setColour(juce::PopupMenu::headerTextColourId, light);
     setColour(juce::PopupMenu::highlightedBackgroundColourId, light);
-    setColour(juce::PopupMenu::highlightedTextColourId, black);
+    setColour(juce::PopupMenu::highlightedTextColourId, background);
 
     setColour(juce::ProgressBar::backgroundColourId, dark);
     setColour(juce::ProgressBar::foregroundColourId, light);
@@ -155,17 +213,6 @@ juce::Font LookAndFeel::getLabelFont(juce::Label& label)
     return font();
 }
 
-juce::Font LookAndFeel::getComboBoxFont(juce::ComboBox&)
-{
-    return font();
-}
-
-void LookAndFeel::positionComboBoxText(juce::ComboBox& box, juce::Label& label)
-{
-    label.setBounds(1, 1, box.getWidth() - 2, box.getHeight() - 2);
-    label.setFont(font());
-}
-
 juce::Font LookAndFeel::getPopupMenuFont()
 {
     return font();
@@ -220,20 +267,26 @@ juce::Label* LookAndFeel::createSliderTextBox(juce::Slider& slider)
 void LookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& button,
                                        const juce::Colour&, bool highlighted, bool down)
 {
-    ControlAppearance style(button.isEnabled() && button.getToggleState(),hoverAmount(button,button.isEnabled() && (down || highlighted)));
-    style.paint(g,button.getLocalBounds());
+    const auto bounds = button.getLocalBounds();
+    const auto caption = bounds.getHeight() == tileSize ? tileCaptionBounds(bounds) : bounds;
+    if (caption != bounds)
+        ControlAppearance().paint(g, bounds);
+
+    const auto enabled = button.isEnabled();
+    g.setColour(tileCaptionFill(enabled, down || button.getToggleState(),
+                                enabled && hoverAmount(button, highlighted) > 0.5f));
+    g.fillRect(caption);
 }
 
 void LookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& button,
                                  bool highlighted, bool down)
 {
-    g.setFont(font());
-    const auto isTitle = static_cast<bool>(button.getProperties()["nstParameterTitle"]);
-    ControlAppearance appearance(button.isEnabled() && button.getToggleState(),hoverAmount(button,button.isEnabled() && (down || highlighted)));
-    g.setColour(button.isEnabled()?appearance.contentColour():light);
-    if(drawLoopingText(g,uppercaseText(button.getButtonText()),button.getLocalBounds().reduced(gap,0),font(),
-        isTitle ? juce::Justification::centredLeft : juce::Justification::centred))
-        repaintMarquee(button);
+    const auto bounds = button.getLocalBounds();
+    const auto caption = bounds.getHeight() == tileSize
+        ? tileCaptionBounds(bounds).reduced(lineWidth) : bounds.reduced(gap, 0);
+    g.setColour(tileCaptionInk(button.isEnabled(), down || button.getToggleState(),
+                               button.isEnabled() && hoverAmount(button, highlighted) > 0.5f));
+    if (drawTileCaption(g, button.getButtonText(), caption)) repaintMarquee(button);
 }
 
 void LookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButton& button,
@@ -266,47 +319,21 @@ void LookAndFeel::drawLinearSlider(juce::Graphics& g, int x, int y, int width, i
     g.fillRect(position, mid - gap, lineWidth, 2 * gap);
 }
 
-void LookAndFeel::drawProgressBar(juce::Graphics& g, juce::ProgressBar& bar, int width, int height,
-                                  double progress, const juce::String& text)
+void LookAndFeel::drawProgressBar(juce::Graphics& g, juce::ProgressBar&, int width, int height,
+                                  double, const juce::String& text)
 {
-    g.setColour(black);
-    g.fillRect(0, 0, width, height);
-    const auto interior = juce::Rectangle<int>(1, 1, juce::jmax(0, width - 2),
-                                               juce::jmax(0, height - 2));
-    const auto progressWidth = juce::roundToInt(
-        juce::jlimit(0.0, 1.0, progress) * interior.getWidth());
-    if (progressWidth > 0)
-    {
-        g.setColour(light);
-        g.fillRect(interior.withWidth(progressWidth));
-    }
+    const juce::Rectangle<int> bounds { 0, 0, width, height };
+    const auto area = tileCaptionBounds(bounds);
+    ControlAppearance().paint(g, bounds);
     g.setColour(light);
-    g.drawRect(0, 0, width, height, lineWidth);
-    if (text.isNotEmpty())
-    {
-        const auto display=uppercaseText(text);
-        const auto bounds=juce::Rectangle<int>(gap,0,juce::jmax(1,width-2*gap),height);
-        juce::Graphics::ScopedSaveState clip(g); g.reduceClipRegion(interior.reduced(gap-1,0));
-        g.setColour(white); g.setFont(font());
-        if(drawLoopingText(g,display,bounds,font())) repaintMarquee(bar);
-        if(progressWidth>0) { juce::Graphics::ScopedSaveState saved(g); g.reduceClipRegion(interior.withWidth(progressWidth));
-            g.setColour(black); drawLoopingText(g,display,bounds,font()); }
-
-    }
-}
-
-void LookAndFeel::drawComboBox(juce::Graphics& g, int width, int height, bool,
-                               int, int, int, int, juce::ComboBox& box)
-{
-    auto* styledBox=dynamic_cast<BoxComboBox*>(&box);
-    ControlAppearance style(false,styledBox?styledBox->hoverAmount():hoverAmount(box,box.isEnabled() && isMouseHovering(box)));
-    box.setColour(juce::ComboBox::textColourId,box.isEnabled()?style.contentColour():light);
-    style.paint(g,juce::Rectangle<int>(0,0,width,height));
+    g.fillRect(area);
+    g.setColour(background);
+    drawTileCaption(g, text, area);
 }
 
 void LookAndFeel::drawPopupMenuBackground(juce::Graphics& g, int width, int height)
 {
-    g.setColour(black);
+    g.setColour(background);
     g.fillRect(0, 0, width, height);
     g.setColour(white);
     g.drawRect(0,0,width,height,1);
@@ -341,9 +368,8 @@ int LookAndFeel::getPopupMenuBorderSizeWithOptions(const juce::PopupMenu::Option
 
 void LookAndFeel::drawTextEditorOutline(juce::Graphics& g,int width,int height,juce::TextEditor& editor)
 {
-    const auto focused=editor.hasKeyboardFocus(true) && !editor.isReadOnly();
-    const auto colour=editor.findColour(focused?juce::TextEditor::focusedOutlineColourId:juce::TextEditor::outlineColourId);
-    ControlAppearance style(false,0.0f,focused && !colour.isTransparent());
+    const auto colour = editor.findColour(juce::TextEditor::outlineColourId);
+    ControlAppearance style;
     style.normalFrameVisible=!colour.isTransparent();style.normalBorder=colour;
     style.paintFrame(g,juce::Rectangle<int>(0,0,width,height));
 }

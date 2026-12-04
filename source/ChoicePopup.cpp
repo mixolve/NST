@@ -25,7 +25,6 @@ ChoicePopup::ChoicePopup(juce::Rectangle<int> anchorBoundsIn,
     choiceViewport.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
     choiceViewport.setWantsKeyboardFocus(false);
     choiceViewport.setMouseClickGrabsKeyboardFocus(false);
-    revealClip.getProperties().set("rangeIndicatorOccluder",true);
     revealClip.addAndMakeVisible(choiceViewport);
     revealClip.setInterceptsMouseClicks(false, true);
     addAndMakeVisible(revealClip);
@@ -56,7 +55,7 @@ void ChoicePopup::paintOverChildren(juce::Graphics& graphics)
 {
     juce::Graphics::ScopedSaveState saved(graphics);
     graphics.reduceClipRegion(revealClip.getBounds());
-    graphics.setColour(nst::ui::white.withMultipliedAlpha(static_cast<float>(reveal.value())));
+    graphics.setColour(nst::ui::light);
     popup_list::paintFrame(graphics,panelBounds.toFloat());
     for(size_t index=1;index<choiceButtons.size();++index) {
         const auto row=getLocalArea(&choiceContent,choiceButtons[index]->getBounds());
@@ -70,14 +69,18 @@ void ChoicePopup::resized()
 {
     const auto itemCount = static_cast<int>(choiceButtons.size());
     const auto contentHeight = itemCount * nst::ui::controlHeight;
-    const auto panelWidth = std::max(1, std::min(anchorBounds.getWidth(),
+    auto preferredWidth = anchorBounds.getWidth();
+    for (const auto& choice : choices)
+        preferredWidth = std::max(preferredWidth, 2 * nst::ui::gap
+            + nst::ui::getTextPixelWidth(nst::ui::font(), nst::ui::uppercaseText(choice)));
+    const auto panelWidth = std::max(1, std::min(preferredWidth,
         getWidth() - nst::ui::gap * 2));
     const auto visibleRows = std::min(itemCount, std::max(0,
         (getHeight() - nst::ui::gap * 2) / nst::ui::controlHeight));
     const auto panelHeight = visibleRows * nst::ui::controlHeight;
     panelBounds = juce::Rectangle<int>(panelWidth, std::max(1, panelHeight));
     const auto selected = juce::jlimit(0, juce::jmax(0, itemCount - 1), selectedIndex);
-    panelBounds.setPosition(anchorBounds.getX(), anchorBounds.getCentreY()
+    panelBounds.setPosition(anchorBounds.getCentreX() - panelWidth / 2, anchorBounds.getCentreY()
         - selected * nst::ui::controlHeight - nst::ui::controlHeight / 2);
     panelBounds = panelBounds.constrainedWithin(getLocalBounds().reduced(nst::ui::gap));
     choiceContent.setSize(panelBounds.getWidth(), contentHeight);
@@ -99,9 +102,11 @@ void ChoicePopup::resized()
 
 void ChoicePopup::updateReveal()
 {
-    revealClip.setBounds(panelBounds);
-    revealClip.setAlpha(static_cast<float>(reveal.value()));
-    choiceViewport.setBounds(panelBounds.withPosition(0, 0));
+    const auto height = juce::roundToInt(panelBounds.getHeight() * reveal.value());
+    auto visible = panelBounds.withHeight(height);
+    visible.setCentre(panelBounds.getCentre());
+    revealClip.setBounds(visible);
+    choiceViewport.setBounds(panelBounds.translated(-visible.getX(), -visible.getY()));
 }
 
 void ChoicePopup::mouseDown(const juce::MouseEvent& event)

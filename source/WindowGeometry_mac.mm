@@ -2,6 +2,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 
 #include "WindowGeometry.h"
+#include "DragCursor.h"
 
 namespace window_geometry
 {
@@ -100,4 +101,17 @@ void setWindowDragActive(juce::Component& component, const bool active)
 
 
 
+}
+
+namespace drag_cursor_detail
+{
+void hideSystemCursor()
+{
+    [NSCursor hide];
+}
+
+void showSystemCursor()
+{
+    [NSCursor unhide];
+}
 }

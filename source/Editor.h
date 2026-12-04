@@ -23,7 +23,6 @@ public:
     void paint(juce::Graphics&) override;
     void paintOverChildren(juce::Graphics&) override;
     void resized() override;
-    void mouseDown(const juce::MouseEvent&) override;
     bool keyPressed(const juce::KeyPress&) override;
     static bool isSvgExportGesture(const juce::KeyPress&);
 
@@ -45,41 +44,41 @@ private:
     void refreshWeightsStatus();
     void saveResults();
     void dragResults();
+    void randomizeSeed(juce::Slider& seed, const juce::Slider& other);
     void showInfoPopup();
     void closeInfoPopup();
     Processor& nstProcessor;
     nst::ui::LookAndFeel theme;
-    nst::ui::BoxLabel modeLabel, sourceLabel,
-                promptLabel, negativePromptLabel;
-    nst::ui::PassiveStatusLine weightsStatus;
+    juce::Rectangle<int> aboutBounds() const;
+    juce::Component mainRow, processRow, actionsRow, promptsRow;
+    nst::ui::PassiveStatusLine statusLine;
     juce::Slider strength, steps, centerGain, cfg, apg, seedLeft, seedRight;
     nst::ui::ParameterControl strengthControl { "Strength", strength, 0.3 };
     nst::ui::ParameterControl stepsControl { "Steps", steps, 8.0 };
-    nst::ui::ParameterControl centerGainControl {
-        "Center-gain", centerGain, -6.0,
-        2 * (nst::ui::iconControlSize + nst::ui::gap) };
+    nst::ui::ParameterControl centerGainControl { "Center-gain", centerGain, nst::defaultCenterGainDb };
     nst::ui::ParameterControl cfgControl { "CFG", cfg, 1.0 };
     nst::ui::ParameterControl apgControl { "APG", apg, 1.0 };
-    nst::ui::ParameterControl seedLeftControl { "Seed-L", seedLeft, 0.0 };
-    nst::ui::ParameterControl seedRightControl { "Seed-R", seedRight, 0.0 };
-    nst::ui::BoxTextEditor prompt, negativePrompt;
-    nst::ui::BoxComboBox modeChoice;
-    nst::ui::TablerIconToggleButton muteCenter { "volume-off" };
-    nst::ui::TablerIconToggleButton soloCenter { "headphones" };
-    nst::ui::BoxComboBox monoSource;
+    nst::ui::ParameterControl seedLeftControl { "Seed-L", seedLeft, std::nullopt };
+    nst::ui::ParameterControl seedRightControl { "Seed-R", seedRight, std::nullopt };
+    nst::ui::TextParameter prompt { "PROMPT" }, negativePrompt { "PROMPT\nNEGATIVE" };
+    nst::ui::ChoiceControl modeChoice { "MODE", { "SOURCE L + R", "CENTER + L/R" } };
+    nst::ui::InlineActionButton muteCenter { "MUTE" };
+    nst::ui::RailButton soloCenter { "CENTER\nSOLO", nst::ui::RailButton::Mode::toggle };
+    nst::ui::ChoiceControl monoSource { "CENTER\nSOURCE", { "L", "R", "M", "S" } };
     double progressValue = 0.0;
     juce::ProgressBar progressBar { progressValue };
-    nst::ui::ResultDragButton dragResult;
-    juce::TextButton saveResult { "Save" };
-    WindowDragHandle moveHandle { *this };
-    nst::ui::TablerIconToggleButton infoButton { "at" };
-    juce::TextButton render { "Process" }, stop { "Stop" }, randomize { "Randomize" },
-                     browseWeights { "Load-weights" },
-                     downloadWeights { "Download-weights" };
+    nst::ui::ResultDragField dragResult;
+    nst::ui::RailButton saveResult { "Save" };
+    WindowDragHandle windowMoveArea { *this };
+    nst::ui::RailButton aboutButton { "ABOUT" };
+    nst::ui::RailButton render { "Process" }, stop { "Stop" },
+                     browseWeights { "Load\nweights" },
+                     downloadWeights { "Download\nweights" };
     std::unique_ptr<juce::Component> infoPopup;
     std::unique_ptr<juce::FileChooser> weightsChooser;
     std::unique_ptr<juce::FileChooser> resultChooser;
     int weightsStatusTick = 0;
+    juce::String weightsStatusText;
     void showProgressError(const juce::String&);
     juce::String progressError;
 

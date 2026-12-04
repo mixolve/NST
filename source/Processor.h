@@ -4,6 +4,7 @@
 #include "ReaperKeyboard.h"
 
 #include <JuceHeader.h>
+#include <optional>
 #include <vector>
 #include "RenderJob.h"
 #include "RenderLimits.h"
@@ -15,6 +16,7 @@ class Processor final : public juce::AudioProcessor,
 {
 public:
     Processor();
+    explicit Processor(juce::File weightsPreferenceFile);
     ~Processor() override;
 
     const juce::String getName() const override { return "NST"; }
@@ -52,10 +54,13 @@ public:
     void setGuidanceOptions(double cfg, double apg, const juce::String& negativePrompt);
     void setWeightsDirectory(const juce::String& path);
     void cancelRender();
+    bool hasAraAudioRegions() const;
     bool isRendering() const { return rendering; }
     bool hasRenderError() const { return renderFailed; }
     int getSkippedSideItemCount() const { return skippedSideItemCount; }
     int getProgressPercent() const { return progressPercent; }
+    struct RenderItemPosition { size_t current, total; };
+    std::optional<RenderItemPosition> getActiveRenderItem() const;
     double getCompletedRenderSeconds() const { return completedRenderSeconds; }
     const juce::String& getStatus() const { return status; }
     double getSavedStrength() const { return savedStrength; }
@@ -137,15 +142,16 @@ private:
     int savedSteps = 8;
     int savedSeedRight = 0;
     int savedSeedLeft = 0;
-    bool savedDualMode = false;
+    bool savedDualMode = nst::defaultDualMode;
     int savedMonoSource = 2;
     bool savedCenterMuted = false;
     bool savedCenterSolo = false;
-    double savedCenterGainDb = -6.0;
+    double savedCenterGainDb = nst::defaultCenterGainDb;
     double savedCfg = 1.0;
     double savedApg = 1.0;
     juce::String savedPrompt;
     juce::String savedNegativePrompt;
+    const juce::File weightsPreferenceFile;
     juce::String savedWeightsDirectory;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Processor)

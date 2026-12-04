@@ -21,12 +21,35 @@ double stateNumber(const juce::XmlElement& xml, const char* name, double fallbac
     const auto value = std::strtod(first, &end);
     return end != first && *end == 0 && std::isfinite(value) ? value : fallback;
 }
+
+juce::String readWeightsPreference(const juce::File& file)
+{
+    const auto path = file.loadFileAsString().trim();
+    return path.isNotEmpty() && juce::File::isAbsolutePath(path) ? path : juce::String();
+}
+
+bool writeWeightsPreference(const juce::File& file, const juce::String& path)
+{
+    if (file.getParentDirectory().createDirectory().failed())
+        return false;
+
+    juce::TemporaryFile pending(file, juce::TemporaryFile::useHiddenFile);
+    return pending.getFile().appendText(path) && pending.overwriteTargetFileWithTemporary();
+}
 }
 
 Processor::Processor()
+    : Processor(juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                    .getChildFile("mixolve/NST/weights-directory.txt"))
+{
+}
+
+Processor::Processor(juce::File preferenceFile)
     : AudioProcessor(BusesProperties()
           .withInput("Input", juce::AudioChannelSet::stereo(), true)
-          .withOutput("Output", juce::AudioChannelSet::stereo(), true))
+          .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+      weightsPreferenceFile(std::move(preferenceFile)),
+      savedWeightsDirectory(readWeightsPreference(weightsPreferenceFile))
 {
     auto& random = juce::Random::getSystemRandom();
     savedSeedRight = random.nextInt(nst::maxSeed + 1);
@@ -119,16 +142,18 @@ void Processor::setStateInformation(const void* data, int bytes)
         savedSteps = juce::jlimit(1, nst::maxSteps, xml->getIntAttribute("steps", 8));
         savedSeedRight = juce::jlimit(0, nst::maxSeed, xml->getIntAttribute("seedRight", savedSeedRight));
         savedSeedLeft = juce::jlimit(0, nst::maxSeed, xml->getIntAttribute("seedLeft", savedSeedLeft));
-        savedDualMode = xml->getBoolAttribute("dualMode", false);
+        savedDualMode = xml->getBoolAttribute("dualMode", nst::defaultDualMode);
         savedMonoSource = juce::jlimit(0, 3, xml->getIntAttribute("monoSource", 2));
         setCenterMuted(xml->getBoolAttribute("muteCenter", false));
         setCenterSolo(xml->getBoolAttribute("soloCenter", false));
-        setCenterGainDb(stateNumber(*xml, "centerGainDb", -6.0));
+        setCenterGainDb(stateNumber(*xml, "centerGainDb", nst::defaultCenterGainDb));
         savedPrompt = xml->getStringAttribute("prompt", savedPrompt);
         savedCfg = nst::finiteClamp(stateNumber(*xml, "cfg", 1.0), 0.0, 4.0, 1.0);
         savedApg = nst::finiteClamp(stateNumber(*xml, "apg", 1.0), 0.0, 1.0, 1.0);
         savedNegativePrompt = xml->getStringAttribute("negativePrompt");
-        savedWeightsDirectory = xml->getStringAttribute("weightsDirectory").trim();
+        const auto projectWeights = xml->getStringAttribute("weightsDirectory").trim();
+        savedWeightsDirectory = projectWeights.isNotEmpty() ? projectWeights
+            : readWeightsPreference(weightsPreferenceFile);
         applyCenterOptions();
         sendSynchronousChangeMessage();
     }
@@ -140,8 +165,34 @@ std::vector<juce::ARAPlaybackRegion*> Processor::trackRegions() const
         if (auto regions = renderer->regions(); ! regions.empty())
             return regions;
     if (auto* renderer = getEditorRenderer<nst::ara::EditorRenderer>())
-        return renderer->regions();
+        if (auto regions = renderer->regions(); ! regions.empty())
+            return regions;
+
+    // Clip editors can run in a separate ARA instance from the renderers.
+    // Use its host selection only while that editor is open.
+    auto* messageManager = juce::MessageManager::getInstanceWithoutCreating();
+    if (auto* view = getEditorView();
+        view != nullptr && messageManager != nullptr && messageManager->isThisTheMessageThread()
+        && getActiveEditor() != nullptr)
+    {
+        auto regions = view->getViewSelection().getEffectivePlaybackRegions<juce::ARAPlaybackRegion>();
+        if (regions.size() == 1)
+            return regions;
+    }
     return {};
+}
+
+bool Processor::hasAraAudioRegions() const
+{
+    return !trackRegions().empty();
+}
+
+std::optional<Processor::RenderItemPosition> Processor::getActiveRenderItem() const
+{
+    if (rendering && batchIndex < batchTargets.size())
+        return RenderItemPosition { batchIndex + 1, batchTargets.size() };
+
+    return std::nullopt;
 }
 
 bool Processor::renderTrack(double strength, int steps, int seedLeft,
@@ -161,7 +212,7 @@ bool Processor::renderTrack(double strength, int steps, int seedLeft,
     const auto requestedAt = juce::Time::getMillisecondCounterHiRes();
     if (! isBoundToARA())
     {
-        status = "No ARA connection. Enable ARA in Reaper and reopen this FX.";
+        status = "No ARA connection. Open NST in ARA mode.";
         return false;
     }
     if (! std::isfinite(strength) || strength < nst::minStrength || strength > nst::maxStrength || steps < 1 || steps > nst::maxSteps)
@@ -201,7 +252,7 @@ bool Processor::renderTrack(double strength, int steps, int seedLeft,
     auto regions = trackRegions();
     if (regions.empty())
     {
-        status = "No ARA audio regions on this track. Place NST on the track containing the audio item.";
+        status = "No ARA audio regions";
         return false;
     }
     auto* controller = nst::ara::controllerFor(regions.front());
@@ -335,11 +386,7 @@ bool Processor::startNextRender()
             target.sourceId.toStdString(), target.modificationId.toStdString())
         : nullptr;
     if (region != nullptr && renderRegion(region, target.start, target.end, batchSettings))
-    {
-        status = "Rendering track item " + juce::String(static_cast<int>(batchIndex + 1))
-               + "/" + juce::String(static_cast<int>(batchTargets.size())) + "...";
         return true;
-    }
     if (region == nullptr)
         status = "Queued audio item is no longer present in the ARA document";
     markRenderFailure();
@@ -476,7 +523,7 @@ bool Processor::renderRegion(juce::ARAPlaybackRegion* region,
     pendingRate = source->getSampleRate();
     pendingDualMode = dualMode;
     rendering = true;
-    status = "SA3 Medium is rendering...";
+    status.clear();
     return true;
 }
 
@@ -521,7 +568,8 @@ void Processor::setCenterSolo(bool solo)
 void Processor::setCenterGainDb(double decibels)
 {
     const juce::ScopedLock lock(stateLock);
-    const auto gain = nst::finiteClamp(decibels, -24.0, 6.0, -6.0);
+    const auto gain = nst::finiteClamp(decibels, nst::minCenterGainDb, nst::maxCenterGainDb,
+                                       nst::defaultCenterGainDb);
     if (juce::approximatelyEqual(savedCenterGainDb, gain)) return;
     savedCenterGainDb = gain;
     applyCenterOptions();
@@ -572,6 +620,11 @@ void Processor::setWeightsDirectory(const juce::String& path)
 {
     const juce::ScopedLock lock(stateLock);
     const auto trimmed = path.trim();
+    if (trimmed.isNotEmpty() && juce::File::isAbsolutePath(trimmed)
+        && readWeightsPreference(weightsPreferenceFile) != trimmed
+        && !writeWeightsPreference(weightsPreferenceFile, trimmed))
+        juce::Logger::writeToLog("NST: Could not save the weights folder preference");
+
     if (savedWeightsDirectory == trimmed)
         return;
     savedWeightsDirectory = trimmed;
@@ -592,17 +645,7 @@ juce::String Processor::getWeightsStatusLine() const
         if (! directory.getChildFile(name).existsAsFile())
             return "WAITING FOR LOADING WEIGHTS";
 
-    auto version = juce::String("UNTAGGED");
-    const auto versionFile = directory.getChildFile("version.txt");
-    if (versionFile.existsAsFile() && versionFile.getSize() <= 1024)
-    {
-        const auto firstLine = versionFile.loadFileAsString()
-            .upToFirstOccurrenceOf("\n", false, false).trim();
-        if (firstLine.isNotEmpty())
-            version = firstLine;
-    }
-
-    return "LOADED | SA3 MEDIUM | VERSION " + version;
+    return "LOADED | SA3 MEDIUM";
 }
 
 void Processor::cancelRender()
@@ -648,8 +691,7 @@ void Processor::timerCallback()
         status = "Render stopped";
         return;
     }
-    const auto succeeded = finishRender(exitCode);
-    if (! succeeded)
+    if (! finishRender(exitCode))
     {
         markRenderFailure();
         if (batchIndex > 0 && batchController != nullptr)
@@ -664,16 +706,13 @@ void Processor::timerCallback()
         startNextRender();
         return;
     }
-    const auto count = batchTargets.size();
     if (batchController != nullptr)
         batchController->notifyRenderResultsChanged();
     batchTargets.clear();
     batchController = nullptr;
-    status = "Done: rendered " + juce::String(static_cast<int>(count))
-           + " track item(s), steps " + juce::String(savedSteps);
-    if (succeeded)
-        completedRenderSeconds = (juce::Time::getMillisecondCounterHiRes()
-            - renderStartedMilliseconds) / 1000.0;
+    status.clear();
+    completedRenderSeconds = (juce::Time::getMillisecondCounterHiRes()
+        - renderStartedMilliseconds) / 1000.0;
     progressPercent = 100;
 }
 
@@ -797,10 +836,8 @@ bool Processor::finishRender(int exitCode)
                         attached = true;
                         break;
                     }
-    status = attached ? (pendingDualMode
-                           ? "Done: center + new L/R, steps " + juce::String(savedSteps)
-                           : "Done: new R, steps " + juce::String(savedSteps))
-                      : "Source item changed during render; render it again";
+    if (!attached)
+        status = "Source item changed during render; render it again";
     reader.reset();
     cleanupPendingFiles();
     return attached;

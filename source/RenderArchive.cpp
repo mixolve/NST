@@ -1,4 +1,5 @@
 #include "RenderArchive.h"
+#include "RenderLimits.h"
 #include <array>
 #include <bit>
 
@@ -102,7 +103,7 @@ bool readRenderArchive(juce::InputStream& input, RenderArchive& result) noexcept
             || !readNumber(input, version) || version != renderArchiveVersion
             || !readFlag(input, archive.muted) || !readFlag(input, archive.solo)
             || !readNumber(input, archive.centerSource) || archive.centerSource < 0 || archive.centerSource > 3
-            || !readNumber(input, gain) || !std::isfinite(gain) || gain < 0.0 || gain > 2.0
+            || !readNumber(input, gain) || !std::isfinite(gain) || gain < 0.0 || gain > maxCenterGainLinear()
             || !readNumber(input, count) || count < 0 || count > 4096) return false;
         archive.centerGain = static_cast<float>(gain);
         for (int i = 0; i < count; ++i)
@@ -126,7 +127,7 @@ bool writeRenderArchive(juce::OutputStream& output, const RenderArchive& archive
     try
     {
         if (archive.centerSource < 0 || archive.centerSource > 3
-            || !std::isfinite(archive.centerGain) || archive.centerGain < 0.0f || archive.centerGain > 2.0f
+            || !std::isfinite(archive.centerGain) || archive.centerGain < 0.0f || archive.centerGain > maxCenterGainLinear()
             || archive.takes.size() > 4096) return false;
         for (const auto& take : archive.takes) if (!take || !validTake(*take)) return false;
         if (!(output.writeInt(archiveMagic) && output.writeInt(renderArchiveVersion)

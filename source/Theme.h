@@ -11,7 +11,9 @@
 
 namespace nst::ui
 {
-inline const juce::Colour black { 0xff000000 };
+inline const juce::Colour background { 0xff222222 };
+inline const juce::Colour panelBackground { 0xff666666 };
+inline const juce::Colour disabled { 0xff888888 };
 inline const juce::Colour white { 0xffffffff };
 inline const juce::Colour dark { 0xff444444 };
 inline const juce::Colour light { 0xffbbbbbb };
@@ -19,12 +21,53 @@ inline constexpr float fontSize = 22.0f;
 inline constexpr int gap = 8;
 inline constexpr int lineWidth = 1;
 inline constexpr int controlHeight = 30;
-inline constexpr int iconControlSize = 30; // Every icon-only control is 30 x 30.
-inline constexpr float iconGlyphSize = 18.0f;
-inline constexpr int editorWidth = 420;
-static_assert(iconControlSize == controlHeight);
+inline constexpr int readoutHeight = 24;
+inline constexpr int tileSize = 80;
+inline constexpr int tileStep = tileSize + gap;
+inline constexpr int tileColumns = 6;
+inline constexpr int editorWidth = tileColumns * tileStep + gap;
+inline constexpr int windowMoveHeight = 2 * gap;
+inline constexpr int editorHeight = windowMoveHeight + 4 * tileSize + readoutHeight + 5 * gap;
+inline constexpr float iconGlyphSize = 24.0f;
+
+inline constexpr int tileInset = 3;
+inline constexpr int tileInnerGap = 2;
+inline constexpr int tileCaptionHeight = 44;
+inline constexpr int tileMarkerSize = (tileSize - tileCaptionHeight) / 2 - tileInset - tileInnerGap;
+
+inline juce::Rectangle<int> tileRailBounds(juce::Rectangle<int> bounds)
+{
+    return bounds.reduced(tileInset).withHeight(tileMarkerSize);
+}
+
+inline juce::Rectangle<int> tileBottomActionBounds(juce::Rectangle<int> bounds)
+{
+    return bounds.reduced(tileInset).removeFromBottom(tileMarkerSize);
+}
+
+inline juce::Rectangle<int> tileCaptionBounds(juce::Rectangle<int> bounds, bool hasRail = false,
+                                             bool hasBottomAction = false)
+{
+    auto caption = bounds.reduced(tileInset);
+    if (hasRail) caption.removeFromTop(tileMarkerSize + tileInnerGap);
+    if (hasBottomAction) caption.removeFromBottom(tileMarkerSize + tileInnerGap);
+    return caption;
+}
+
+inline juce::Rectangle<int> tileMarkerBounds(juce::Rectangle<int> rail, double position)
+{
+    const auto offset = juce::roundToInt((rail.getWidth() - rail.getHeight())
+        * juce::jlimit(0.0, 1.0, position));
+    return rail.withX(rail.getX() + offset).withWidth(rail.getHeight());
+}
+
+void paintTileRail(juce::Graphics&, juce::Rectangle<int> rail, juce::Rectangle<int> marker,
+                   bool enabled, bool interacting, bool hovered);
+bool drawTileCaption(juce::Graphics&, const juce::String&, juce::Rectangle<int>);
 
 bool isMouseHovering(const juce::Component&) noexcept;
+juce::Colour tileCaptionFill(bool enabled, bool active, bool hovered);
+juce::Colour tileCaptionInk(bool enabled, bool active, bool hovered);
 juce::Font font();
 juce::Image loadTablerIcon(const juce::String&, float);
 
@@ -78,51 +121,6 @@ inline bool drawLoopingText(juce::Graphics& graphics,
     return true;
 }
 
-inline int readoutVerticalOffset()
-{
-    // Centre the visible numeric outlines on whole pixels. Filling glyph
-    // outlines at a fractional offset spreads the antialiasing and makes the
-    // readouts look lighter than the same font elsewhere, so the correction is
-    // applied as an integer translation of the text bounds instead. Use one
-    // numeric reference for every value, so changing digits or opening the
-    // controller cannot move the baseline.
-    static const auto offset = []
-    {
-        juce::GlyphArrangement reference;
-        reference.addLineOfText(font(), "0123456789", 0.0f, 0.0f);
-        juce::Path outlines;
-        reference.createPath(outlines);
-        if (outlines.isEmpty()) return 0;
-        return juce::roundToInt(reference.getBoundingBox(0, reference.getNumGlyphs(), false).getCentreY()
-            - outlines.getBounds().getCentreY());
-    }();
-    return offset;
-}
-
-// A painted field places its text itself, while JUCE's inline text editor has
-// its own (surprising) vertical placement rules. Lay the editor out, measure
-// where it really draws the text line, then translate it until that line's
-// centre lands where the painted text was drawn, so the text does not move when
-// editing starts.
-inline void alignInlineEditorText(juce::TextEditor& editor,
-                                  const juce::Rectangle<int>& bounds,
-                                  const int paintedTextCentreY)
-{
-    editor.setBounds(bounds);
-
-    const juce::Range<int> range { 0, editor.getTotalNumChars() };
-
-    if (range.isEmpty())
-        return;
-
-    const auto textBounds = editor.getTextBounds(range).getBounds();
-
-    if (textBounds.isEmpty())
-        return;
-
-    editor.setBounds(bounds.translated(0, paintedTextCentreY - textBounds.getCentreY()));
-}
-
 inline void scheduleMarqueeRepaint(juce::Component& component, bool& pending)
 {
     if (pending || ! component.isShowing())
@@ -151,8 +149,6 @@ public:
     juce::Typeface::Ptr getTypefaceForFont(const juce::Font&) override;
     juce::Font getTextButtonFont(juce::TextButton&, int) override;
     juce::Font getLabelFont(juce::Label&) override;
-    juce::Font getComboBoxFont(juce::ComboBox&) override;
-    void positionComboBoxText(juce::ComboBox&, juce::Label&) override;
     juce::Font getPopupMenuFont() override;
     void getIdealPopupMenuItemSizeWithOptions(const juce::String&, bool isSeparator,
                                               int standardMenuItemHeight, int& idealWidth,
@@ -172,9 +168,6 @@ public:
                           juce::Slider::SliderStyle, juce::Slider&) override;
     void drawProgressBar(juce::Graphics&, juce::ProgressBar&, int width, int height,
                          double progress, const juce::String& text) override;
-    void drawComboBox(juce::Graphics&, int width, int height, bool down,
-                      int buttonX, int buttonY, int buttonW, int buttonH,
-                      juce::ComboBox&) override;
     void drawPopupMenuBackground(juce::Graphics&, int width, int height) override;
     int getMenuWindowFlags() override;
     void preparePopupMenuWindow(juce::Component&) override;

@@ -1,59 +1,72 @@
 #pragma once
 #include "Theme.h"
-#include "TextEditor.h"
+#include "ValueEditor.h"
 
 namespace nst::ui
 {
-class BoxLabel final : public juce::Label
+class TextParameter final : public juce::Component, private juce::Timer
 {
 public:
+    explicit TextParameter(juce::String title);
+    void setText(const juce::String&, bool notify = false);
+    const juce::String& getText() const noexcept { return text; }
+    void cancelEditing();
+    bool isEditing() const noexcept { return editor != nullptr; }
+
     void paint(juce::Graphics&) override;
+    void resized() override;
+    void mouseEnter(const juce::MouseEvent&) override;
+    void mouseExit(const juce::MouseEvent&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override;
+    void enablementChanged() override;
+
+    std::function<void()> onTextChange;
 
 private:
+    void showEditor();
+    void finishEditing(bool commit);
+    void timerCallback() override;
+
+    const juce::String title;
+    juce::String text;
+    HoverAnimation hover { *this };
+    std::unique_ptr<CopyPasteTextEditor> editor;
+    bool pressed = false;
+    bool resetReady = false;
     bool marqueePending = false;
 };
 
-class BoxTextEditor final : public CopyPasteTextEditor
+class ChoiceControl final : public juce::Component
 {
 public:
-    BoxTextEditor();
-    void setText(const juce::String&, bool sendTextChangeMessage = true);
-    juce::String getText() const;
-    void insertTextAtCaret(const juce::String&) override;
-    void setHorizontalTextInset(int pixels);
-    void cancelEditing() { finishEditing(false); }
-    void paintOverChildren(juce::Graphics&) override;
+    ChoiceControl(juce::String title, juce::StringArray items);
+    int getSelectedIndex() const;
+    void setSelectedIndex(int index, juce::NotificationType notification);
+
+    void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override;
     void mouseEnter(const juce::MouseEvent&) override;
     void mouseExit(const juce::MouseEvent&) override;
-    void focusGained(FocusChangeType) override;
-    void inputAttemptWhenModal() override;
+    void mouseMove(const juce::MouseEvent&) override;
     void enablementChanged() override;
-    bool keyPressed(const juce::KeyPress&) override;
+
+    std::function<void()> onChange;
 
 private:
-    void finishEditing(bool commit);
-    void updateHover();
+    const juce::String title;
+    const juce::StringArray items;
+    juce::Slider slider;
+    RangeIndicator drag;
     HoverAnimation hover { *this };
-    bool editing = false;
-    juce::String rawText;
+    int pendingIndex = -1;
+    bool marqueePending = false;
 };
 
-class BoxComboBox final : public juce::ComboBox
-{
-public:
-    BoxComboBox();
-    void showPopup() override;
-    void mouseEnter(const juce::MouseEvent&) override;
-    void mouseExit(const juce::MouseEvent&) override;
-    float hoverAmount() { return hover.amount(isEnabled() && isMouseHovering(*this)); }
-
-private:
-    void updateHover();
-    HoverAnimation hover { *this };
-    std::unique_ptr<juce::Component> popup;
-};
-
-class PassiveStatusLine final : public juce::Component, private juce::Timer
+class PassiveStatusLine final : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
 {
 public:
     void setText(const juce::String&);
@@ -68,29 +81,51 @@ private:
     juce::String displayText;
 };
 
-class TablerIconToggleButton final : public juce::ToggleButton
+class InlineActionButton final : public juce::TextButton
 {
 public:
-    explicit TablerIconToggleButton(const juce::String& iconName);
-
-protected:
+    explicit InlineActionButton(const juce::String& text);
     void paintButton(juce::Graphics&, bool highlighted, bool down) override;
 
 private:
     HoverAnimation hover { *this };
-    juce::Image iconImage;
 };
 
-class ResultDragButton final : public juce::TextButton
+class RailButton : public juce::TextButton
 {
 public:
-    ResultDragButton() : juce::TextButton("Drag") {}
+    enum class Mode { momentary, toggle };
+    explicit RailButton(const juce::String& text, Mode mode = Mode::momentary);
+    void setBottomControl(juce::Component&);
+    void resized() override;
+
+protected:
+    void paintButton(juce::Graphics&, bool highlighted, bool down) override;
+    void mouseMove(const juce::MouseEvent&) override;
+
+private:
+    juce::Component::SafePointer<juce::Component> bottomControl;
+    HoverAnimation hover { *this };
+    bool marqueePending = false;
+};
+
+class ResultDragField final : public juce::Component
+{
+public:
+    ResultDragField();
+    void paint(juce::Graphics&) override;
+    void enablementChanged() override;
+    void mouseEnter(const juce::MouseEvent&) override { repaint(); }
+    void mouseExit(const juce::MouseEvent&) override { repaint(); }
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override;
+
     std::function<void()> onBeginDrag;
 
 private:
-    bool dragStarted = false;
+    HoverAnimation hover { *this };
+    bool armed = false;
 };
 
 }

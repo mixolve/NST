@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DragCursor.h"
 #include "TextEditor.h"
 #include "Theme.h"
 
@@ -22,16 +23,6 @@ public:
         return juce::jlimit(0.0, 1.0, slider.valueToProportionOfLength(value));
     }
 
-    static void paint(juce::Graphics& g, juce::Rectangle<int> bounds,
-                                    juce::Slider& slider, juce::Colour colour)
-    {
-        if (bounds.getWidth() < 4 || slider.getMaximum() <= slider.getMinimum()) return;
-        const auto x = bounds.getX() + juce::roundToInt((bounds.getWidth() - 4) * rangePosition(slider));
-        g.setColour(colour);
-        g.fillRect(x, bounds.getY() - 4, 4, 8);
-    }
-
-
     static double valueAt(juce::Slider& slider, double position)
     {
         position = juce::jlimit(0.0, 1.0, position);
@@ -47,9 +38,10 @@ public:
 
     static juce::Rectangle<int> markerBounds(juce::Rectangle<int> bounds, juce::Slider& slider)
     {
-        if (bounds.getWidth() < 4 || slider.getMaximum() <= slider.getMinimum()) return {};
-        const auto x=bounds.getX()+juce::roundToInt((bounds.getWidth()-4)*rangePosition(slider));
-        return { x,bounds.getY()-4,4,8 };
+        const auto rail = nst::ui::tileRailBounds(bounds);
+        const auto size = rail.getHeight();
+        if (rail.getWidth() < size || slider.getMaximum() <= slider.getMinimum()) return {};
+        return nst::ui::tileMarkerBounds(rail, rangePosition(slider));
     }
     static bool contains(const juce::MouseEvent& event,juce::Rectangle<int> bounds,juce::Slider& slider)
     { return markerBounds(bounds,slider).contains(event.getPosition()); }
@@ -69,42 +61,102 @@ public:
         lastValue = slider.getValue();
     }
 
-    bool begin(const juce::MouseEvent& event, juce::Rectangle<int> bounds, juce::Slider& slider)
+    bool begin(const juce::MouseEvent& event, juce::Rectangle<int> bounds, juce::Slider& slider,
+               int choices = 0)
     {
-        if (!event.mods.isLeftButtonDown() || !contains(event, bounds, slider)) return false;
+        const auto point = event.getPosition();
+        const auto rail = nst::ui::tileRailBounds(bounds);
+        if (!event.mods.isLeftButtonDown() || event.mods.isPopupMenu()
+            || (!rail.contains(point) && !nst::ui::tileCaptionBounds(bounds, true).contains(point)))
+            return false;
+
         target = &slider;
+        revealUntil = 0.0;
         position = rangePosition(slider);
-        lastX = event.getScreenX();
-        travel = juce::jmax(1, bounds.getWidth() - 4);
+        choiceCount = choices;
+        lastDistance = 0.0;
+        travel = juce::jmax(1, rail.getWidth() - rail.getHeight());
         return true;
     }
 
     bool isActive() const { return target != nullptr; }
+    bool isDragging() const { return gesture != nullptr; }
+    bool keepsValueVisible() const
+    {
+        return isDragging() || juce::Time::getMillisecondCounterHiRes() < revealUntil;
+    }
+
+    int previewIndex() const
+    {
+        if (choiceCount < 2 || !isDragging()) return -1;
+        const auto index = juce::roundToInt(position * (choiceCount - 1));
+        return choiceCount == 2 ? juce::jlimit(0, 1, index)
+                                : (index % choiceCount + choiceCount) % choiceCount;
+    }
+
     void drag(const juce::MouseEvent& event)
     {
-        if (target == nullptr || !event.mouseWasDraggedSinceMouseDown()) return;
-        if (gesture == nullptr) gesture = std::make_unique<juce::Slider::ScopedDragNotification>(*target);
-        const auto steps = double(event.getScreenX() - lastX) * stepsForFullRange / travel;
-        position = move(position, steps, event.mods);
-        lastX = event.getScreenX();
-        target->setValue(valueAt(*target, position), juce::sendNotificationSync);
+        if (!target) return;
+
+        const auto offset = event.position - event.mouseDownPosition;
+        if (!isDragging())
+        {
+            if (event.getDistanceFromDragStart() < 4) return;
+            vertical = std::abs(offset.y) > std::abs(offset.x);
+            cursor.hold(event, true, true);
+            cursor.setReturnPosition(event.getMouseDownScreenPosition().toFloat());
+            gesture = std::make_unique<juce::Slider::ScopedDragNotification>(*target);
+        }
+
+        const auto distance = double(vertical ? -offset.y : offset.x);
+        const auto scale = event.mods.isShiftDown() ? 0.1 : 1.0;
+        const auto next = position + (distance - lastDistance) * scale / (4.0 * travel);
+        lastDistance = distance;
+        if (choiceCount > 2)
+        {
+            const auto period = double(choiceCount) / (choiceCount - 1);
+            position = std::fmod(next, period);
+            if (position < 0.0) position += period;
+        }
+        else
+        {
+            position = juce::jlimit(0.0, 1.0, next);
+        }
+
+        if (choiceCount == 0)
+            target->setValue(valueAt(*target, position), juce::sendNotificationSync);
     }
-    void end() { gesture.reset(); target = nullptr; }
+
+    void end(juce::Component* releasedControl = nullptr)
+    {
+        revealUntil = 0.0;
+        if (releasedControl != nullptr && isDragging())
+        {
+            // Keep the value visible while the cursor returns to its drag origin.
+            constexpr int revealDelayMs = 50;
+            revealUntil = juce::Time::getMillisecondCounterHiRes() + revealDelayMs;
+            juce::Timer::callAfterDelay(revealDelayMs + 1,
+                [safe = juce::Component::SafePointer<juce::Component>(releasedControl)]
+                {
+                    if (safe != nullptr) safe->repaint();
+                });
+        }
+        cursor.end();
+        gesture.reset();
+        target = nullptr;
+    }
 
 private:
     juce::Component::SafePointer<juce::Slider> target;
     std::unique_ptr<juce::Slider::ScopedDragNotification> gesture;
+    DragCursor cursor;
     double position = 0.0;
-    int lastX = 0, travel = 1;
+    double lastDistance = 0.0;
+    double revealUntil = 0.0;
+    int travel = 1;
+    int choiceCount = 0;
+    bool vertical = false;
 };
-
-inline bool isEmptyValueBackground(const juce::Component* component)
-{
-    return component != nullptr && (component == component->getTopLevelComponent()
-        || typeid(*component) == typeid(juce::Component)
-        || dynamic_cast<const juce::Viewport*>(component) != nullptr
-        || bool(component->getProperties()["emptyEditorBackground"]));
-}
 
 class ValueEditor final : public CopyPasteTextEditor, private juce::Slider::Listener
 {
@@ -114,11 +166,6 @@ public:
     {
         juce::Desktop::getInstance().removeGlobalMouseListener(&external);
         if (target != nullptr) target->removeListener(this);
-    }
-
-    void paintIndicator(juce::Graphics& g, juce::Rectangle<int> bounds)
-    {
-        if (target != nullptr) RangeIndicator::paint(g, bounds, *target, nst::ui::white);
     }
 
     void setNumericControl(juce::Slider* control,
@@ -137,40 +184,16 @@ public:
     {
         const auto bounds=indicatorAnchor!=nullptr
             ? getLocalArea(indicatorAnchor,indicatorAnchor->getLocalBounds()) : getLocalBounds();
-        if (target == nullptr || !indicator.begin(event,bounds,*target)) return false;
-        dragTarget=event.originalComponent;
+        if (target == nullptr || !nst::ui::tileRailBounds(bounds).contains(event.getPosition())
+            || !indicator.begin(event, bounds, *target)) return false;
         return true;
     }
     bool isIndicatorDragging() const { return indicator.isActive(); }
 
-    std::function<void()> onBackgroundClick;
-    bool canModalEventBeSentToComponent(const juce::Component* component) override
-    {
-        if (isEmptyValueBackground(component)) return true;
-        if (indicator.isActive() && component==dragTarget.getComponent()) return true;
-        if (target==nullptr) return false;
-        const auto bounds=indicatorAnchor!=nullptr
-            ? getLocalArea(indicatorAnchor,indicatorAnchor->getLocalBounds()) : getLocalBounds();
-        return RangeIndicator::markerBounds(bounds,*target).contains(
-            getLocalPoint(nullptr,juce::Desktop::getMousePosition()));
-    }
-    void inputAttemptWhenModal() override
-    {
-        auto* root=getTopLevelComponent();
-        auto* clicked=root->getComponentAt(root->getLocalPoint(nullptr,juce::Desktop::getMousePosition()));
-        if (isEmptyValueBackground(clicked) && onBackgroundClick) { onBackgroundClick(); return; }
-        grabKeyboardFocus();
-    }
     void mouseDown(const juce::MouseEvent& event) override
     {
-        if (beginIndicatorDrag(event)) return;
-        if (event.originalComponent != this && !isParentOf(event.originalComponent))
-        {
-            if (event.mods.isLeftButtonDown() && isEmptyValueBackground(event.originalComponent) && onBackgroundClick)
-                onBackgroundClick();
-            return;
-        }
-        CopyPasteTextEditor::mouseDown(event);
+        if (!beginIndicatorDrag(event))
+            CopyPasteTextEditor::mouseDown(event);
     }
     void mouseDrag(const juce::MouseEvent& event) override
     {
@@ -185,7 +208,7 @@ public:
     }
     void mouseUp(const juce::MouseEvent& event) override
     {
-        if (indicator.isActive()) { indicator.end(); dragTarget=nullptr; return; }
+        if (indicator.isActive()) { indicator.end(); return; }
         CopyPasteTextEditor::mouseUp(event);
     }
 
@@ -218,22 +241,33 @@ public:
     }
 
 private:
+    bool keepsEditOnClick(const juce::MouseEvent& event) const override
+    {
+        auto* anchor = indicatorAnchor.getComponent();
+        return target != nullptr && anchor != nullptr && event.originalComponent == anchor
+            && nst::ui::tileRailBounds(anchor->getLocalBounds()).contains(
+                event.getEventRelativeTo(anchor).getPosition());
+    }
+
     class ExternalListener final : public juce::MouseListener
     {
     public:
         explicit ExternalListener(ValueEditor& editor) : owner(editor) {}
-        bool accepts(const juce::MouseEvent& e) const
+        void mouseDown(const juce::MouseEvent& event) override
         {
-            return owner.isShowing() && e.originalComponent != nullptr && e.originalComponent != &owner
-                && !owner.isParentOf(e.originalComponent)
-                && e.originalComponent->getTopLevelComponent() == owner.getTopLevelComponent();
+            if (owner.keepsEditOnClick(event))
+                owner.beginIndicatorDrag(event.getEventRelativeTo(&owner));
         }
-        void mouseDown(const juce::MouseEvent& e) override
-        { if (accepts(e)) owner.mouseDown(e.getEventRelativeTo(&owner)); }
-        void mouseDrag(const juce::MouseEvent& e) override
-        { if (accepts(e) && owner.isIndicatorDragging()) owner.mouseDrag(e.getEventRelativeTo(&owner)); }
-        void mouseUp(const juce::MouseEvent& e) override
-        { if (accepts(e) && owner.isIndicatorDragging()) owner.mouseUp(e.getEventRelativeTo(&owner)); }
+        void mouseDrag(const juce::MouseEvent& event) override
+        {
+            if (owner.isIndicatorDragging() && event.originalComponent == owner.indicatorAnchor.getComponent())
+                owner.mouseDrag(event.getEventRelativeTo(&owner));
+        }
+        void mouseUp(const juce::MouseEvent& event) override
+        {
+            if (owner.isIndicatorDragging() && event.originalComponent == owner.indicatorAnchor.getComponent())
+                owner.mouseUp(event.getEventRelativeTo(&owner));
+        }
     private:
         ValueEditor& owner;
     } external { *this };
@@ -247,7 +281,6 @@ private:
     std::function<double(const juce::String&)> parseText;
     std::function<juce::String()> formatText;
     juce::Component::SafePointer<juce::Component> indicatorAnchor;
-    juce::Component::SafePointer<juce::Component> dragTarget;
     RangeIndicator indicator;
     double remainder = 0.0, lastWheelValue = 0.0;
 };

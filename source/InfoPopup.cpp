@@ -1,5 +1,5 @@
 #include "InfoPopup.h"
-#include "Theme.h"
+#include "Controls.h"
 
 #include <BinaryData.h>
 
@@ -8,11 +8,57 @@
 
 namespace
 {
+void paintAboutText(juce::Graphics& graphics, juce::Rectangle<int> bounds, const juce::TextLayout& layout)
+{
+    const auto area = bounds.toFloat();
+    const auto strip = juce::Justification(juce::Justification::centred)
+        .appliedToRectangle({ layout.getWidth(), layout.getHeight() }, area)
+        .getSmallestIntegerContainer();
+    graphics.setColour(nst::ui::light);
+    graphics.fillRect(strip.expanded(nst::ui::gap, 0));
+    layout.draw(graphics, area);
+}
+
+class MarkdownLinkRow final : public juce::Component
+{
+public:
+    MarkdownLinkRow(const juce::String& title, std::function<void()> onClick)
+        : link(title, juce::URL {})
+    {
+        setPaintingIsUnclipped(true);
+        setInterceptsMouseClicks(false, true);
+        const auto font = nst::ui::font();
+        link.setFont(font, false);
+        link.setJustificationType(juce::Justification::centred);
+        link.setColour(juce::HyperlinkButton::textColourId, juce::Colours::transparentBlack);
+        link.setWantsKeyboardFocus(false);
+        link.setMouseClickGrabsKeyboardFocus(false);
+        link.setSize(1, nst::ui::controlHeight);
+        link.changeWidthToFitText();
+        link.onClick = std::move(onClick);
+        addAndMakeVisible(link);
+
+        juce::AttributedString attributed(title);
+        attributed.setFont(font);
+        attributed.setColour(nst::ui::background);
+        attributed.setJustification(juce::Justification::centred);
+        layout.createLayout(attributed, 10000.0f);
+    }
+
+    void paint(juce::Graphics& graphics) override { paintAboutText(graphics, getLocalBounds(), layout); }
+    void resized() override { link.setBounds(link.getBounds().withCentre(getLocalBounds().getCentre())); }
+
+private:
+    juce::HyperlinkButton link;
+    juce::TextLayout layout;
+};
+
 class TextRow final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     explicit TextRow(juce::String content) : text(std::move(content))
     {
+        setPaintingIsUnclipped(true);
         setWantsKeyboardFocus(false);
         setMouseClickGrabsKeyboardFocus(false);
     }
@@ -42,7 +88,7 @@ public:
     void paint(juce::Graphics& g) override
     {
         updateLayout(getWidth());
-        layout.draw(g, getLocalBounds().toFloat());
+        paintAboutText(g, getLocalBounds(), layout);
     }
 
 private:
@@ -52,7 +98,7 @@ private:
             return;
         juce::AttributedString attributed(nst::ui::uppercaseText(text));
         attributed.setFont(nst::ui::font());
-        attributed.setColour(nst::ui::white);
+        attributed.setColour(nst::ui::background);
         attributed.setJustification(juce::Justification::centred);
         attributed.setWordWrap(juce::AttributedString::byWord);
         layout.createLayout(attributed, static_cast<float>(juce::jmax(1, width)));
@@ -67,6 +113,8 @@ private:
 class DocumentView final : public juce::Component
 {
 public:
+    DocumentView() { setOpaque(true); }
+
     std::function<void(const juce::String&)> onLink;
 
     void setMarkdown(const juce::String& markdown)
@@ -81,22 +129,26 @@ public:
             while (line.startsWithChar('#'))
                 line = line.substring(1).trimStart();
 
+            juce::String title, url;
             const auto separator = line.indexOf("](");
             if (line.startsWithChar('[') && separator > 1 && line.endsWithChar(')'))
             {
-                const auto title = line.substring(1, separator).toUpperCase();
-                const auto url = line.substring(separator + 2, line.length() - 1);
-                auto link = std::make_unique<juce::HyperlinkButton>(title, juce::URL {});
-                link->setFont(nst::ui::font(), false);
-                link->setWantsKeyboardFocus(false);
-                link->setMouseClickGrabsKeyboardFocus(false);
-                link->setJustificationType(juce::Justification::centred);
-                link->setColour(juce::HyperlinkButton::textColourId, nst::ui::white);
-                link->onClick = [this, url]
+                title = line.substring(1, separator).trim();
+                url = line.substring(separator + 2, line.length() - 1).trim();
+            }
+            else if (line.startsWithIgnoreCase("https://") || line.startsWithIgnoreCase("http://"))
+            {
+                url = line;
+                title = line.fromFirstOccurrenceOf("://", false, false).upToFirstOccurrenceOf("/", false, false);
+            }
+
+            if (url.isNotEmpty())
+            {
+                auto link = std::make_unique<MarkdownLinkRow>(nst::ui::uppercaseText(title), [this, url]
                 {
                     if (onLink)
                         onLink(url);
-                };
+                });
                 addAndMakeVisible(*link);
                 rows.push_back({ std::move(link), nst::ui::controlHeight });
             }
@@ -143,25 +195,22 @@ public:
 
     int contentHeight(int width) const
     {
-        auto height = rows.empty() ? 0 : static_cast<int>(rows.size() - 1) * nst::ui::gap;
-        const auto contentWidth = juce::jmax(1, width);
+        auto height = nst::ui::gap;
+        const auto contentWidth = juce::jmax(1, width - 2 * nst::ui::gap);
         for (const auto& row : rows)
-        {
-            height += rowHeight(row, contentWidth);
-        }
-        return height;
+            height += rowHeight(row, contentWidth) + nst::ui::gap;
+        return height - (rows.empty() ? 0 : nst::ui::gap);
     }
+
+    void paint(juce::Graphics& g) override { g.fillAll(nst::ui::panelBackground); }
 
     void resized() override
     {
-        const auto contentWidth = juce::jmax(1, getWidth());
-        auto y = 0;
+        auto area = getLocalBounds().reduced(nst::ui::gap, 0).withTrimmedBottom(nst::ui::gap);
         for (auto& row : rows)
         {
-            const auto height = rowHeight(row, contentWidth);
-            if (row.component != nullptr)
-                row.component->setBounds(0, y, contentWidth, height);
-            y += height + nst::ui::gap;
+            row.component->setBounds(area.removeFromTop(rowHeight(row, area.getWidth())));
+            area.removeFromTop(nst::ui::gap);
         }
     }
 
@@ -182,6 +231,22 @@ private:
     std::vector<Row> rows;
 };
 
+class AboutScrollStyle final : public juce::LookAndFeel_V4
+{
+public:
+    void drawScrollbar(juce::Graphics& graphics, juce::ScrollBar&, int x, int y, int width, int height,
+                       bool vertical, int thumbStart, int thumbSize, bool hovered, bool held) override
+    {
+        graphics.setColour(nst::ui::panelBackground);
+        graphics.fillRect(x, y, width, height);
+        graphics.setColour(held ? nst::ui::white : hovered ? nst::ui::light : nst::ui::dark);
+        if (vertical)
+            graphics.fillRect(x, y + thumbStart, width, thumbSize);
+        else
+            graphics.fillRect(x + thumbStart, y, thumbSize, height);
+    }
+};
+
 class InfoPopup final : public juce::Component
 {
 public:
@@ -190,13 +255,16 @@ public:
     {
         setWantsKeyboardFocus(true);
         setInterceptsMouseClicks(true, true);
+        viewport.setName("about-viewport");
+        viewport.setWantsKeyboardFocus(false);
         viewport.setViewedComponent(&document, false);
-        viewport.setScrollBarsShown(false, false);
+        viewport.setScrollBarsShown(true, false, false, false);
+        viewport.setScrollBarThickness(12);
+        viewport.getVerticalScrollBar().setLookAndFeel(&scrollStyle);
         viewport.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
         addAndMakeVisible(viewport);
-        ok.setButtonText("OK");
-        ok.onClick = [this] { close(); };
-        addAndMakeVisible(ok);
+        back.onClick = [this] { close(); };
+        addAndMakeVisible(back);
         document.onLink = [this] (const juce::String& url)
         {
             if (url == "nst://about")
@@ -205,7 +273,7 @@ public:
                 openDocument("manual.md", BinaryData::manual_md, BinaryData::manual_mdSize);
             else if (url == "nst://licenses")
                 openDocument("licenses.md", BinaryData::licenses_md, BinaryData::licenses_mdSize);
-            else if (url.startsWithIgnoreCase("https://"))
+            else if (url.startsWithIgnoreCase("https://") || url.startsWithIgnoreCase("http://"))
                 juce::URL(url).launchInDefaultBrowser();
         };
         showDocument(BinaryData::about_md, BinaryData::about_mdSize);
@@ -213,22 +281,26 @@ public:
 
     ~InfoPopup() override
     {
+        viewport.getVerticalScrollBar().setLookAndFeel(nullptr);
         viewport.setViewedComponent(nullptr, false);
     }
 
     void paint(juce::Graphics& g) override
     {
-        g.fillAll(nst::ui::black);
+        g.fillAll(nst::ui::panelBackground);
     }
 
     void resized() override
     {
-        auto area = getLocalBounds().reduced(nst::ui::gap);
-        ok.setBounds(area.removeFromBottom(nst::ui::controlHeight));
-        area.removeFromBottom(nst::ui::gap);
-        viewport.setBounds(area);
-        document.setSize(area.getWidth(),
-                         juce::jmax(area.getHeight(), document.contentHeight(area.getWidth())));
+        using namespace nst::ui;
+        const auto area = getLocalBounds().reduced(gap, 0).withTrimmedBottom(gap);
+        back.setBounds(area.withWidth(tileSize).withHeight(tileSize));
+        viewport.setBounds(area.reduced(tileStep, 0));
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            const auto width = juce::jmax(1, viewport.getMaximumVisibleWidth());
+            document.setSize(width, juce::jmax(viewport.getHeight(), document.contentHeight(width)));
+        }
     }
 
     bool keyPressed(const juce::KeyPress& key) override
@@ -273,8 +345,9 @@ private:
     }
 
     DocumentView document;
+    AboutScrollStyle scrollStyle;
     juce::Viewport viewport;
-    juce::TextButton ok;
+    nst::ui::RailButton back { "BACK" };
     std::function<void()> onClose;
     bool closePending = false;
 };

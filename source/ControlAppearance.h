@@ -1,23 +1,30 @@
 #pragma once
 #include <JuceHeader.h>
 
-// One appearance renderer for every interactive control. Components supply
-// their state and geometry; pointer hover never changes fill or content.
 struct ControlAppearance
 {
-    ControlAppearance(bool activeIn=false,float hoverIn=0.0f,bool editingIn=false)
-        : active(activeIn),hover(hoverIn),editing(editingIn) {}
+    ControlAppearance(bool activeIn=false,float hoverIn=0.0f)
+        : active(activeIn),hover(hoverIn) {}
 
     bool active=false;
     float hover=0.0f;
-    bool editing=false;
     bool fillVisible=true, normalFrameVisible=true;
-    juce::Colour normalFill=juce::Colour(0xff444444),activeFill=juce::Colour(0xffbbbbbb);
+    juce::Colour normalFill=juce::Colour(0xff444444),activeFill=juce::Colour(0xffffffff);
     juce::Colour normalContent=juce::Colour(0xffffffff),normalBorder=juce::Colour(0xffbbbbbb);
     juce::Colour activeBorder=juce::Colour(0xff444444);
 
-    juce::Colour backgroundColour() const { return active?activeFill:normalFill; }
-    juce::Colour contentColour() const { return active?juce::Colour(0xff000000):normalContent; }
+    juce::Colour backgroundColour() const
+    {
+        return active ? activeFill.interpolatedWith(juce::Colour(0xff444444), hover)
+                      : normalFill.interpolatedWith(juce::Colour(0xffbbbbbb), hover);
+    }
+
+    juce::Colour contentColour() const
+    {
+        const juce::Colour ink { 0xff222222 };
+        return active ? ink.interpolatedWith(juce::Colours::white, hover)
+                      : normalContent.interpolatedWith(ink, hover);
+    }
 
     void paintBackground(juce::Graphics& g,juce::Rectangle<int> bounds) const
     {
@@ -38,17 +45,10 @@ struct ControlAppearance
         const juce::Graphics::ScopedSaveState saved(g);
         g.reduceClipRegion(contour);
         if(normalFrameVisible) {
-            g.setColour(active?activeBorder:normalBorder);
+            g.setColour(active ? activeBorder : normalBorder);
             g.strokePath(contour,juce::PathStrokeType(2.0f)); // 1px inside.
         }
-        if(editing) {
-            g.setColour(juce::Colour(0xffffffff));
-            g.strokePath(contour,juce::PathStrokeType(2.0f));
-        }
-        if(hover>0.0f) {
-            g.setColour(juce::Colour(0xffffffff).withMultipliedAlpha(hover));
-            g.strokePath(contour,juce::PathStrokeType(4.0f));
-        }
+
     }
     void paint(juce::Graphics& g,juce::Rectangle<int> bounds) const
     { paintBackground(g,bounds);paintFrame(g,bounds); }

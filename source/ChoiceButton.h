@@ -8,7 +8,7 @@ public:
      ControlAppearance style(isEnabled() && getToggleState(),hover.amount(isEnabled() && (over || down)));
      style.normalFrameVisible=false;style.paint(g,getLocalBounds());
      g.setColour(isEnabled()?style.contentColour():nst::ui::light);
-     g.setFont(nst::ui::font());g.drawText(nst::ui::uppercaseText(getButtonText()),getLocalBounds().reduced(8,0),juce::Justification::centred,false);
+     g.setFont(nst::ui::font());g.drawFittedText(nst::ui::uppercaseText(getButtonText()),getLocalBounds().reduced(nst::ui::gap,0),juce::Justification::centred,1,0.75f);
  }
 private: HoverAnimation hover{*this};
 

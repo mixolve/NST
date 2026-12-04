@@ -1,5 +1,6 @@
 #include "AraDocument.h"
 #include "RenderArchive.h"
+#include "RenderLimits.h"
 
 
 #include <algorithm>
@@ -344,7 +345,7 @@ void DocumentController::setCenterSolo(bool solo, bool notifyHost) noexcept
 
 void DocumentController::setCenterGain(float gain, bool notifyHost) noexcept
 {
-    const auto limited = juce::jlimit(0.0f, 2.0f, gain);
+    const auto limited = juce::jlimit(0.0f, maxCenterGainLinear(), gain);
     if (std::abs(centerGain.exchange(limited) - limited) > 1.0e-6f && notifyHost)
     {
         if (auto* updates = getDocumentController()->getHostModelUpdateController())

@@ -4,12 +4,27 @@
 
 #include <array>
 #include <cmath>
+#include <initializer_list>
 
 namespace
 {
+const juce::Rectangle<int> editorLayoutBounds { nst::ui::editorWidth, nst::ui::editorHeight };
+
 juce::String seedText(int value)
 {
     return juce::String::formatted("%05d", juce::jlimit(0, nst::maxSeed, value));
+}
+
+void placeTiles(juce::Component& parent, std::initializer_list<juce::Component*> controls)
+{
+    using namespace nst::ui;
+    auto x = 0;
+    for (auto* control : controls)
+    {
+        parent.addAndMakeVisible(*control);
+        control->setBounds(x, 0, tileSize, tileSize);
+        x += tileStep;
+    }
 }
 }
 
@@ -17,24 +32,16 @@ Editor::Editor(Processor& p)
     : juce::AudioProcessorEditor(&p),
       juce::AudioProcessorEditorARAExtension(&p), nstProcessor(p)
 {
-    getProperties().set("emptyEditorBackground",true);
     setLookAndFeel(&theme);
     setMouseClickGrabsKeyboardFocus(false);
-    modeLabel.setText("Mode", juce::dontSendNotification);
-    sourceLabel.setText("Center-source", juce::dontSendNotification);
-    promptLabel.setText("Prompt", juce::dontSendNotification);
-    negativePromptLabel.setText("Prompt-negative", juce::dontSendNotification);
 
-    modeLabel.setName("mode-label");
     modeChoice.setName("mode-value");
-    sourceLabel.setName("center-source-label");
     monoSource.setName("center-source-value");
-    promptLabel.setName("prompt-label");
     prompt.setName("prompt-value");
-    negativePromptLabel.setName("prompt-negative-label");
     negativePrompt.setName("prompt-negative-value");
-    weightsStatus.setName("weights-status");
+    statusLine.setName("weights-status");
     progressBar.setName("progress");
+    progressBar.setInterceptsMouseClicks(false, false);
 
     strength.setRange(nst::minStrength, nst::maxStrength, 0.0001);
     strength.textFromValueFunction = [] (double value)
@@ -52,7 +59,7 @@ Editor::Editor(Processor& p)
     };
     strength.setValue(nstProcessor.getSavedStrength());
     strength.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-    centerGain.setRange(-24.0, 6.0, 0.5);
+    centerGain.setRange(nst::minCenterGainDb, nst::maxCenterGainDb, 0.5);
     centerGain.textFromValueFunction = [] (double value)
     {
         return juce::String::formatted("%+06.2f", value);
@@ -76,54 +83,42 @@ Editor::Editor(Processor& p)
     }
     seedLeft.setValue(nstProcessor.getSavedSeedLeft(), juce::dontSendNotification);
     seedRight.setValue(nstProcessor.getSavedSeedRight(), juce::dontSendNotification);
-    modeChoice.addItem("SOURCE L + R", 1);
-    modeChoice.addItem("CENTER + L/R", 2);
-    modeChoice.setSelectedId(nstProcessor.getSavedDualMode() ? 2 : 1,
-                             juce::dontSendNotification);
-    monoSource.addItemList({ "L", "R", "M", "S" }, 1);
-    monoSource.setJustificationType(juce::Justification::centred);
-    monoSource.setSelectedId(nstProcessor.getSavedMonoSource() + 1, juce::dontSendNotification);
+    modeChoice.setSelectedIndex(nstProcessor.getSavedDualMode() ? 1 : 0, juce::dontSendNotification);
+    monoSource.setSelectedIndex(nstProcessor.getSavedMonoSource(), juce::dontSendNotification);
+    muteCenter.setClickingTogglesState(true);
     muteCenter.setToggleState(nstProcessor.getSavedCenterMuted(), juce::dontSendNotification);
+    centerGainControl.setBottomControl(muteCenter);
     soloCenter.setToggleState(nstProcessor.getSavedCenterSolo(), juce::dontSendNotification);
     soloCenter.setName("CENTER-SOLO");
-    muteCenter.setName("CENTER MUTE");
     prompt.setText(nstProcessor.getSavedPrompt());
     negativePrompt.setText(nstProcessor.getSavedNegativePrompt(), false);
     refreshWeightsStatus();
 
-    for (auto* label : std::array<juce::Label*, 4> { &modeLabel, &sourceLabel,
-                                                    &promptLabel, &negativePromptLabel })
-    {
-        label->setFont(nst::ui::font());
-        label->setJustificationType(juce::Justification::centredLeft);
-        label->setColour(juce::Label::textColourId, nst::ui::white);
-        label->setColour(juce::Label::backgroundColourId, nst::ui::dark);
-        label->setColour(juce::Label::outlineColourId, nst::ui::light);
-    }
+    mainRow.setName("main-row");
+    processRow.setName("process-row");
+    actionsRow.setName("actions-row");
+    promptsRow.setName("prompts-row");
+    placeTiles(mainRow, { &browseWeights, &modeChoice, &monoSource, &centerGainControl, &soloCenter,
+                          &downloadWeights });
+    placeTiles(processRow, {
+        &strengthControl, &stepsControl, &cfgControl, &apgControl,
+        &seedLeftControl, &seedRightControl
+    });
+    placeTiles(actionsRow, { &render, &progressBar, &stop, &saveResult });
+    actionsRow.addAndMakeVisible(aboutButton);
+    aboutButton.setBounds(downloadWeights.getBounds());
+    promptsRow.addAndMakeVisible(prompt);
+    promptsRow.addAndMakeVisible(negativePrompt);
+    addAndMakeVisible(mainRow);
+    addAndMakeVisible(processRow);
+    addAndMakeVisible(actionsRow);
+    addAndMakeVisible(promptsRow);
+    addAndMakeVisible(windowMoveArea);
+    addAndMakeVisible(statusLine);
 
-    for (auto* editor : std::array<nst::ui::BoxTextEditor*, 2> {
-             &prompt, &negativePrompt })
-    {
-        editor->setJustification(juce::Justification::centred);
-        editor->applyFontToAllText(nst::ui::font());
-        editor->setHorizontalTextInset(nst::ui::gap);
-    }
-
-    for (auto* component : std::array<juce::Component*, 28> {
-             &modeLabel, &sourceLabel,
-             &promptLabel, &negativePromptLabel,
-             &weightsStatus,
-             &strengthControl, &stepsControl, &centerGainControl,
-             &cfgControl, &apgControl, &seedLeftControl, &seedRightControl,
-             &prompt, &negativePrompt,
-             &modeChoice, &muteCenter, &soloCenter, &monoSource, &progressBar,
-             &dragResult, &saveResult,
-             &render, &stop, &randomize, &browseWeights, &downloadWeights,
-             &moveHandle, &infoButton })
-        addAndMakeVisible(component);
-
-    infoButton.setClickingTogglesState(false);
-    infoButton.onClick = [this] { showInfoPopup(); };
+    aboutButton.setName("info");
+    aboutButton.onClick = [this] { showInfoPopup(); };
+    saveResult.setBottomControl(dragResult);
     dragResult.onBeginDrag = [this] { dragResults(); };
     saveResult.onClick = [this] { saveResults(); };
 
@@ -176,20 +171,8 @@ Editor::Editor(Processor& p)
         centerGainControl.refresh();
         nstProcessor.setCenterGainDb(centerGain.getValue());
     };
-    randomize.onClick = [this]
-    {
-        auto& generator = juce::Random::getSystemRandom();
-        const auto right = generator.nextInt(nst::maxSeed + 1);
-        seedRight.setValue(right, juce::sendNotificationSync);
-        if (modeChoice.getSelectedId() == 2)
-        {
-            auto left = generator.nextInt(nst::maxSeed + 1);
-            if (left == right)
-                left = (left + 1) % (nst::maxSeed + 1);
-            seedLeft.setValue(left, juce::sendNotificationSync);
-        }
-        rememberModeOptions();
-    };
+    seedLeftControl.setRandomAction([this] { randomizeSeed(seedLeft, seedRight); });
+    seedRightControl.setRandomAction([this] { randomizeSeed(seedRight, seedLeft); });
     muteCenter.onClick = [this]
     {
         nstProcessor.setCenterMuted(muteCenter.getToggleState());
@@ -204,11 +187,17 @@ Editor::Editor(Processor& p)
 
     render.onClick = [this]
     {
+        if (!nstProcessor.isBoundToARA() || !nstProcessor.hasAraAudioRegions())
+        {
+            timerCallback();
+            return;
+        }
+
         progressError.clear();
         const auto started = nstProcessor.renderTrack(strength.getValue(), static_cast<int>(steps.getValue()),
                                juce::roundToInt(seedLeft.getValue()), juce::roundToInt(seedRight.getValue()),
-                               modeChoice.getSelectedId() == 2,
-                               monoSource.getSelectedId() - 1,
+                               modeChoice.getSelectedIndex() == 1,
+                               monoSource.getSelectedIndex(),
                                prompt.getText(), cfg.getValue(), apg.getValue(),
                                negativePrompt.getText());
         if (! started && nstProcessor.getStatus() != "NO SIDE TO PROCESS")
@@ -220,11 +209,7 @@ Editor::Editor(Processor& p)
     rememberModeOptions();
     updateGuidanceControls();
     setResizable(false, false);
-    constexpr int rowCount = 16;
-    constexpr int editorHeight = 2 * nst::ui::gap
-        + rowCount * nst::ui::controlHeight
-        + (rowCount - 1) * nst::ui::gap;
-    setSize(nst::ui::editorWidth, editorHeight);
+    setSize(nst::ui::editorWidth, nst::ui::editorHeight);
     juce::Desktop::getInstance().addFocusChangeListener(this);
 #if JUCE_MAC
     svgShortcut=nst::svg_export::installKeyboardShortcut(*this);
@@ -264,70 +249,43 @@ bool Editor::keyPressed(const juce::KeyPress& key)
 
 void Editor::paint(juce::Graphics& g)
 {
-    g.fillAll(nst::ui::black);
+    g.fillAll(nst::ui::panelBackground);
 }
 
-void Editor::mouseDown(const juce::MouseEvent&) {}
+void Editor::paintOverChildren(juce::Graphics& g)
+{
+    g.setColour(nst::ui::background);
+    g.drawRect(getLocalBounds(), nst::ui::lineWidth);
+}
 
 void Editor::resized()
 {
-    auto area = getLocalBounds().reduced(nst::ui::gap);
-    int rowIndex = 0;
-    const auto nextRow = [&area, &rowIndex]
-    {
-        if (rowIndex++ > 0)
-            area.removeFromTop(nst::ui::gap);
-        return area.removeFromTop(nst::ui::controlHeight);
-    };
-    const auto split = [] (juce::Rectangle<int> row,
-                           juce::Component& label, juce::Component& value)
-    {
-        label.setBounds(row.removeFromLeft((row.getWidth() - nst::ui::gap) / 2));
-        row.removeFromLeft(nst::ui::gap);
-        value.setBounds(row);
-    };
-    auto firstRow = nextRow();
-    infoButton.setBounds(firstRow.removeFromRight(nst::ui::iconControlSize));
-    firstRow.removeFromRight(nst::ui::gap);
-    moveHandle.setBounds(firstRow.removeFromRight(nst::ui::iconControlSize));
-    firstRow.removeFromRight(nst::ui::gap);
-    browseWeights.setBounds(firstRow.removeFromLeft(150));
-    firstRow.removeFromLeft(nst::ui::gap);
-    downloadWeights.setBounds(firstRow);
-    weightsStatus.setBounds(nextRow());
-    split(nextRow(), modeLabel, modeChoice);
-    split(nextRow(), sourceLabel, monoSource);
+    using namespace nst::ui;
+    windowMoveArea.setBounds(getLocalBounds().withHeight(windowMoveHeight));
 
-    auto row = nextRow();
-    centerGainControl.setBounds(row);
-    const auto labelWidth = (row.getWidth() - nst::ui::gap) / 2;
-    muteCenter.setBounds(row.getX() + labelWidth - 2 * nst::ui::iconControlSize - nst::ui::gap,
-                         row.getY(), nst::ui::iconControlSize, nst::ui::iconControlSize);
+    // The host can allocate a larger view than the control grid.
+    auto area = editorLayoutBounds.withTrimmedTop(windowMoveHeight).reduced(gap, 0);
+    statusLine.setBounds(area.removeFromTop(readoutHeight));
+    area.removeFromTop(gap);
+    mainRow.setBounds(area.removeFromTop(tileSize));
+    area.removeFromTop(gap);
+    processRow.setBounds(area.removeFromTop(tileSize));
+    area.removeFromTop(gap);
+    actionsRow.setBounds(area.removeFromTop(tileSize));
+    area.removeFromTop(gap);
+    promptsRow.setBounds(area.removeFromTop(tileSize));
+    auto promptArea = promptsRow.getLocalBounds();
+    prompt.setBounds(promptArea.removeFromLeft((promptArea.getWidth() - gap) / 2));
+    promptArea.removeFromLeft(gap);
+    negativePrompt.setBounds(promptArea);
 
-    soloCenter.setBounds(row.getX() + labelWidth - nst::ui::iconControlSize, row.getY(),
-                         nst::ui::iconControlSize, nst::ui::iconControlSize);
-
-    strengthControl.setBounds(nextRow());
-    stepsControl.setBounds(nextRow());
-    cfgControl.setBounds(nextRow());
-    apgControl.setBounds(nextRow());
-    seedLeftControl.setBounds(nextRow());
-    seedRightControl.setBounds(nextRow());
-    randomize.setBounds(nextRow());
-    split(nextRow(), promptLabel, prompt);
-    split(nextRow(), negativePromptLabel, negativePrompt);
-    auto actions = nextRow();
-    // Give PROCESS room for its label while keeping all four actions together.
-    render.setBounds(actions.removeFromLeft(128));
-    actions.removeFromLeft(nst::ui::gap);
-    stop.setBounds(actions.removeFromLeft(84));
-    actions.removeFromLeft(nst::ui::gap);
-    dragResult.setBounds(actions.removeFromLeft(84));
-    actions.removeFromLeft(nst::ui::gap);
-    saveResult.setBounds(actions);
-    progressBar.setBounds(nextRow());
     if (infoPopup != nullptr)
-        infoPopup->setBounds(getLocalBounds());
+        infoPopup->setBounds(aboutBounds());
+}
+
+juce::Rectangle<int> Editor::aboutBounds() const
+{
+    return editorLayoutBounds.withTrimmedTop(statusLine.getY());
 }
 
 void Editor::saveResults()
@@ -384,6 +342,23 @@ void Editor::dragResults()
     }
 }
 
+void Editor::randomizeSeed(juce::Slider& seed, const juce::Slider& other)
+{
+    if (nstProcessor.isRendering() || !seed.isEnabled())
+        return;
+
+    const auto current = juce::roundToInt(seed.getValue());
+    const auto paired = modeChoice.getSelectedIndex() == 1 ? juce::roundToInt(other.getValue()) : current;
+    const auto low = juce::jmin(current, paired);
+    const auto high = juce::jmax(current, paired);
+    auto next = juce::Random::getSystemRandom().nextInt(nst::maxSeed - (low != high ? 1 : 0));
+    if (next >= low) ++next;
+    if (low != high && next >= high) ++next;
+
+    juce::Slider::ScopedDragNotification gesture(seed);
+    seed.setValue(next, juce::sendNotificationSync);
+}
+
 void Editor::showInfoPopup()
 {
     if (infoPopup != nullptr)
@@ -394,7 +369,7 @@ void Editor::showInfoPopup()
             safeEditor->closeInfoPopup();
     });
     addAndMakeVisible(*infoPopup);
-    infoPopup->setBounds(getLocalBounds());
+    infoPopup->setBounds(aboutBounds());
     infoPopup->toFront(true);
     infoPopup->grabKeyboardFocus();
 }
@@ -412,14 +387,14 @@ void Editor::rememberGenerationOptions()
 
 void Editor::rememberModeOptions()
 {
-    nstProcessor.setModeOptions(modeChoice.getSelectedId() == 2,
-                                monoSource.getSelectedId() - 1,
+    nstProcessor.setModeOptions(modeChoice.getSelectedIndex() == 1,
+                                monoSource.getSelectedIndex(),
                                 juce::roundToInt(seedLeft.getValue()), juce::roundToInt(seedRight.getValue()));
 }
 
 void Editor::refreshWeightsStatus()
 {
-    weightsStatus.setText(nstProcessor.getWeightsStatusLine());
+    weightsStatusText = nstProcessor.getWeightsStatusLine();
 }
 
 void Editor::rememberGuidanceOptions()
@@ -432,18 +407,16 @@ void Editor::updateGuidanceControls()
     const auto guidanceEnabled = std::abs(cfg.getValue() - 1.0) > 1.0e-6;
     apgControl.setEnabled(guidanceEnabled);
     apg.setEnabled(guidanceEnabled);
-    negativePromptLabel.setEnabled(guidanceEnabled);
     negativePrompt.setEnabled(guidanceEnabled);
 }
 
 void Editor::updateModeControls()
 {
-    const auto dual = modeChoice.getSelectedId() == 2;
-    sourceLabel.setEnabled(dual);
+    const auto dual = modeChoice.getSelectedIndex() == 1;
+
     monoSource.setEnabled(dual);
     seedLeftControl.setEnabled(dual);
     seedLeft.setEnabled(dual);
-    muteCenter.setEnabled(dual);
     soloCenter.setEnabled(dual);
     centerGainControl.setEnabled(dual);
     centerGain.setEnabled(dual);
@@ -490,8 +463,8 @@ void Editor::restoreProcessorState()
     apg.setValue(nstProcessor.getSavedApg(), juce::dontSendNotification);
     seedLeft.setValue(nstProcessor.getSavedSeedLeft(), juce::dontSendNotification);
     seedRight.setValue(nstProcessor.getSavedSeedRight(), juce::dontSendNotification);
-    modeChoice.setSelectedId(nstProcessor.getSavedDualMode() ? 2 : 1, juce::dontSendNotification);
-    monoSource.setSelectedId(nstProcessor.getSavedMonoSource() + 1, juce::dontSendNotification);
+    modeChoice.setSelectedIndex(nstProcessor.getSavedDualMode() ? 1 : 0, juce::dontSendNotification);
+    monoSource.setSelectedIndex(nstProcessor.getSavedMonoSource(), juce::dontSendNotification);
     muteCenter.setToggleState(nstProcessor.getSavedCenterMuted(), juce::dontSendNotification);
     soloCenter.setToggleState(nstProcessor.getSavedCenterSolo(), juce::dontSendNotification);
     prompt.setText(nstProcessor.getSavedPrompt(), false);
@@ -510,43 +483,63 @@ void Editor::timerCallback()
              &strengthControl, &stepsControl, &centerGainControl, &cfgControl, &apgControl, &seedLeftControl, &seedRightControl })
         control->refresh();
    
-    progressValue = nstProcessor.getProgressPercent() / 100.0;
-    auto progressText = juce::String(nstProcessor.getProgressPercent()) + "%";
-    if (! nstProcessor.isRendering() && nstProcessor.getCompletedRenderSeconds() >= 0.0)
-    {
-        const auto seconds = static_cast<juce::int64>(nstProcessor.getCompletedRenderSeconds());
-        progressText += " | " + juce::String(seconds / 3600).paddedLeft('0', 2)
-            + ":" + juce::String((seconds / 60) % 60).paddedLeft('0', 2)
-            + ":" + juce::String(seconds % 60).paddedLeft('0', 2);
-    }
-    if (! nstProcessor.isRendering() && nstProcessor.getStatus() == "NO SIDE TO PROCESS")
-        progressText = "NO SIDE TO PROCESS";
-    else if (nstProcessor.getCompletedRenderSeconds() >= 0.0 && nstProcessor.getSkippedSideItemCount() > 0)
-        progressText += " | SKIP " + juce::String(nstProcessor.getSkippedSideItemCount());
+    const auto araBound = nstProcessor.isBoundToARA();
+    const auto hasAraRegions = araBound && nstProcessor.hasAraAudioRegions();
+    const auto rendering = nstProcessor.isRendering();
+    const auto percent = rendering ? juce::jlimit(0, 99, nstProcessor.getProgressPercent()) : 0;
+    const auto completedSeconds = nstProcessor.getCompletedRenderSeconds();
+    const auto processorStatus = nstProcessor.getStatus();
+    progressValue = percent / 100.0;
+
+    auto progressReadout = juce::String(percent).paddedLeft('0', 2);
+    if (const auto item = nstProcessor.getActiveRenderItem())
+        progressReadout << '\n' << static_cast<juce::int64>(item->current)
+                        << '/' << static_cast<juce::int64>(item->total);
+    progressBar.setTextToDisplay(progressReadout);
+
+    juce::StringArray statusParts;
+    const auto showRenderStatus = araBound && (hasAraRegions || rendering);
     const auto error = progressError.isNotEmpty() ? progressError
-                       : nstProcessor.hasRenderError() ? nstProcessor.getStatus() : juce::String();
-    if (error.isNotEmpty())
-        progressText = "ERROR: " + error.upToFirstOccurrenceOf("\n", false, false);
-    progressBar.setTooltip(error.isNotEmpty() ? error : nstProcessor.getStatus());
-    progressBar.setTextToDisplay(progressText);
-    if (error.isNotEmpty())
-        progressBar.repaint();
+                       : nstProcessor.hasRenderError() ? processorStatus : juce::String();
+    if (!showRenderStatus)
+        statusParts.add(araBound ? "NO ARA AUDIO REGIONS" : "NOT AN ARA TRACK");
+    else if (error.isNotEmpty())
+        statusParts.add("ERROR: " + error);
+    else
+    {
+        if (!rendering && completedSeconds >= 0.0)
+        {
+            const auto seconds = static_cast<juce::int64>(completedSeconds);
+            statusParts.add(juce::String(seconds / 3600).paddedLeft('0', 2)
+                + ":" + juce::String((seconds / 60) % 60).paddedLeft('0', 2)
+                + ":" + juce::String(seconds % 60).paddedLeft('0', 2));
+        }
+        if (completedSeconds >= 0.0 && nstProcessor.getSkippedSideItemCount() > 0)
+            statusParts.add("SKIP " + juce::String(nstProcessor.getSkippedSideItemCount()));
+        if (processorStatus.isNotEmpty() && (rendering || completedSeconds >= 0.0
+            || processorStatus == "NO SIDE TO PROCESS" || processorStatus == "Render stopped"))
+            statusParts.add(processorStatus);
+    }
+
     if (++weightsStatusTick >= 4)
     {
         weightsStatusTick = 0;
         refreshWeightsStatus();
     }
-    render.setEnabled(! nstProcessor.isRendering());
+
+    statusParts.add(weightsStatusText);
+    const auto status = statusParts.joinIntoString(" | ");
+    statusLine.setText(status.replaceCharacters("\r\n", "  "));
+    const auto showProcessorDetails = showRenderStatus && error.isEmpty() && processorStatus.isNotEmpty()
+        && !statusParts.contains(processorStatus);
+    statusLine.setTooltip(showProcessorDetails ? status + "\n" + processorStatus : status);
+
+    render.setEnabled(hasAraRegions && !rendering);
     stop.setEnabled(nstProcessor.isRendering());
-    randomize.setEnabled(! nstProcessor.isRendering());
+    seedLeftControl.setRandomActionEnabled(!rendering);
+    seedRightControl.setRandomActionEnabled(!rendering);
     browseWeights.setEnabled(! nstProcessor.isRendering());
     const auto canExport = ! nstProcessor.isRendering()
         && nstProcessor.getExportableResultCount() > 0;
-    dragResult.setEnabled(canExport);
     saveResult.setEnabled(canExport);
-}
-
-void Editor::paintOverChildren(juce::Graphics& g)
-{
-    NumericValueBox::paintRangeIndicators(g,*this);
 }
