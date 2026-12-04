@@ -1,4 +1,5 @@
 #include "ParameterControl.h"
+#include "ControlHelp.h"
 
 namespace nst::ui
 {
@@ -78,6 +79,7 @@ void ParameterControl::setRandomAction(std::function<void()> action)
 {
     randomAction = std::make_unique<InlineActionButton>("RANDOM");
     randomAction->setTooltip("Randomize " + getName());
+    ControlHelp::describe(*randomAction, "RANDOM. ASSIGNS A NEW VALUE TO " + getName() + ".");
     randomAction->onClick = std::move(action);
     setBottomControl(*randomAction);
 }

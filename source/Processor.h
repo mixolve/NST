@@ -125,7 +125,7 @@ private:
     double renderStartedMilliseconds = 0.0;
     double completedRenderSeconds = -1.0;
     juce::String renderTimingDetails;
-    juce::String status { "Click PROCESS to process audio on this track" };
+    juce::String status { "Click START to process audio on this track" };
     juce::File pendingWorkDirectory;
     juce::File pendingOutput;
     juce::File pendingLog;

@@ -325,6 +325,7 @@ void RailButton::setBottomControl(juce::Component& control)
     if (bottomControl != nullptr)
         removeChildComponent(bottomControl.getComponent());
     bottomControl = &control;
+    reserveBottomStrip();
     addAndMakeVisible(control);
     resized();
 }
@@ -341,7 +342,7 @@ void RailButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
     const auto pressed = enabled && down;
     const auto bounds = getLocalBounds();
     const auto rail = tileRailBounds(bounds);
-    const auto caption = tileCaptionBounds(bounds, true, bottomControl != nullptr);
+    const auto caption = tileCaptionBounds(bounds, true, hasBottomStrip);
     const auto marker = tileMarkerBounds(rail, getToggleState() != pressed ? 1.0 : 0.0);
     const auto pointer = getLocalPoint(nullptr, juce::Desktop::getMousePosition());
     const auto hovered = hover.amount(enabled && highlighted && caption.contains(pointer)) > 0.5f;
@@ -360,6 +361,22 @@ void RailButton::mouseMove(const juce::MouseEvent& event)
 {
     juce::TextButton::mouseMove(event);
     repaint();
+}
+
+ActionTile::ActionTile(const juce::String& title, const juce::String& bottomTitle)
+    : primary(title), secondary(bottomTitle)
+{
+    setName(title);
+    setInterceptsMouseClicks(false, true);
+    primary.reserveBottomStrip();
+    addAndMakeVisible(primary);
+    addAndMakeVisible(secondary);
+}
+
+void ActionTile::resized()
+{
+    primary.setBounds(getLocalBounds());
+    secondary.setBounds(tileBottomActionBounds(getLocalBounds()));
 }
 
 ResultDragField::ResultDragField()

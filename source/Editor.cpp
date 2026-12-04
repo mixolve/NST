@@ -98,15 +98,9 @@ Editor::Editor(Processor& p)
     processRow.setName("process-row");
     actionsRow.setName("actions-row");
     promptsRow.setName("prompts-row");
-    placeTiles(mainRow, { &browseWeights, &modeChoice, &monoSource, &centerGainControl, &soloCenter,
-                          &downloadWeights });
-    placeTiles(processRow, {
-        &strengthControl, &stepsControl, &cfgControl, &apgControl,
-        &seedLeftControl, &seedRightControl
-    });
-    placeTiles(actionsRow, { &render, &progressBar, &stop, &saveResult });
-    actionsRow.addAndMakeVisible(aboutButton);
-    aboutButton.setBounds(downloadWeights.getBounds());
+    placeTiles(mainRow, { &modeChoice, &monoSource, &centerGainControl, &soloCenter, &seedLeftControl });
+    placeTiles(processRow, { &strengthControl, &stepsControl, &cfgControl, &apgControl, &seedRightControl });
+    placeTiles(actionsRow, { &loadWeights, &start, &progressBar, &saveResult, &aboutButton });
     promptsRow.addAndMakeVisible(prompt);
     promptsRow.addAndMakeVisible(negativePrompt);
     addAndMakeVisible(mainRow);
@@ -122,7 +116,7 @@ Editor::Editor(Processor& p)
     dragResult.onBeginDrag = [this] { dragResults(); };
     saveResult.onClick = [this] { saveResults(); };
 
-    browseWeights.onClick = [this]
+    loadWeights.primary.onClick = [this]
     {
         auto initial = juce::File(nstProcessor.getWeightsDirectory());
         if (! initial.isDirectory())
@@ -140,7 +134,8 @@ Editor::Editor(Processor& p)
                 }
             });
     };
-    downloadWeights.onClick = []
+    loadWeights.secondary.setTooltip("Download SA3 weights");
+    loadWeights.secondary.onClick = []
     {
         constexpr auto base = "https://huggingface.co/stabilityai/stable-audio-3-optimized/resolve/main/MLX/";
         for (const auto* file : nst::modelFiles)
@@ -185,7 +180,7 @@ Editor::Editor(Processor& p)
         muteCenter.setToggleState(nstProcessor.getSavedCenterMuted(), juce::dontSendNotification);
     };
 
-    render.onClick = [this]
+    start.primary.onClick = [this]
     {
         if (!nstProcessor.isBoundToARA() || !nstProcessor.hasAraAudioRegions())
         {
@@ -204,7 +199,8 @@ Editor::Editor(Processor& p)
             showProgressError(nstProcessor.getStatus());
         timerCallback();
     };
-    stop.onClick = [this] { nstProcessor.cancelRender(); timerCallback(); };
+    start.secondary.onClick = [this] { nstProcessor.cancelRender(); timerCallback(); };
+    describeControls();
     updateModeControls();
     rememberModeOptions();
     updateGuidanceControls();
@@ -256,6 +252,7 @@ void Editor::paintOverChildren(juce::Graphics& g)
 {
     g.setColour(nst::ui::background);
     g.drawRect(getLocalBounds(), nst::ui::lineWidth);
+    controlHelp.paint(g);
 }
 
 void Editor::resized()
@@ -266,6 +263,7 @@ void Editor::resized()
     // The host can allocate a larger view than the control grid.
     auto area = editorLayoutBounds.withTrimmedTop(windowMoveHeight).reduced(gap, 0);
     statusLine.setBounds(area.removeFromTop(readoutHeight));
+    controlHelp.setBounds(statusLine.getBounds());
     area.removeFromTop(gap);
     mainRow.setBounds(area.removeFromTop(tileSize));
     area.removeFromTop(gap);
@@ -395,6 +393,34 @@ void Editor::rememberModeOptions()
 void Editor::refreshWeightsStatus()
 {
     weightsStatusText = nstProcessor.getWeightsStatusLine();
+}
+
+void Editor::describeControls()
+{
+    using nst::ui::ControlHelp;
+    ControlHelp::describe(windowMoveArea, "WINDOW. DRAG TO MOVE THE FLOATING PLUGIN WINDOW.");
+    ControlHelp::describe(statusLine, "STATUS. SHOWS WEIGHT AVAILABILITY, ARA MESSAGES AND RENDER DIAGNOSTICS.");
+    ControlHelp::describe(loadWeights.primary, "LOAD WEIGHTS. SELECTS THE FOLDER CONTAINING THE SA3 MEDIUM MODEL FILES.");
+    ControlHelp::describe(loadWeights.secondary, "DOWNLOAD. OPENS THE REQUIRED MODEL FILES ON HUGGING FACE.");
+    ControlHelp::describe(modeChoice, "MODE. CLICK TO SWITCH BETWEEN SOURCE L + R AND CENTER + L/R.");
+    ControlHelp::describe(monoSource, "CENTER SOURCE. SELECTS LEFT, RIGHT, MID OR SIDE AS THE CENTER SIGNAL. CLICK OR DRAG TO CHANGE IT.");
+    ControlHelp::describe(centerGainControl, "CENTER GAIN. ADJUSTS THE CENTER LEVEL FROM -64 TO +64 DB. DRAG OR CLICK TO EDIT.");
+    ControlHelp::describe(muteCenter, "MUTE. SILENCES THE CENTER SIGNAL. CLICK AGAIN TO RESTORE IT.");
+    ControlHelp::describe(soloCenter, "CENTER SOLO. LISTENS TO THE CENTER SIGNAL ON ITS OWN.");
+    ControlHelp::describe(aboutButton, "ABOUT. OPENS PLUGIN INFORMATION AND THIRD-PARTY LICENCES.");
+    ControlHelp::describe(strengthControl, "STRENGTH. CONTROLS HOW MUCH SA3 ALTERS THE SOURCE. DRAG OR CLICK TO EDIT.");
+    ControlHelp::describe(stepsControl, "STEPS. SETS THE NUMBER OF GENERATION STEPS. DRAG OR CLICK TO EDIT.");
+    ControlHelp::describe(cfgControl, "CFG. ADJUSTS HOW STRONGLY GENERATION FOLLOWS THE PROMPT. 1 DISABLES GUIDANCE.");
+    ControlHelp::describe(apgControl, "APG. SETS ADAPTIVE PROJECTED GUIDANCE. APG IS APPLIED WHEN CFG IS ABOVE 1.");
+    ControlHelp::describe(seedLeftControl, "SEED L. SETS THE RANDOM SEED FOR THE GENERATED LEFT CHANNEL. AVAILABLE IN CENTER + L/R.");
+    ControlHelp::describe(seedRightControl, "SEED R. SETS THE RANDOM SEED FOR THE GENERATED RIGHT CHANNEL.");
+    ControlHelp::describe(start.primary, "START. PROCESSES THE AVAILABLE ARA AUDIO WITH THE LOADED WEIGHTS.");
+    ControlHelp::describe(start.secondary, "STOP. CANCELS THE CURRENT RENDER.");
+    ControlHelp::describe(progressBar, "PROGRESS. THE TOP NUMBER SHOWS 00-99. THE LOWER LINE SHOWS THE CURRENT ITEM AND TOTAL.");
+    ControlHelp::describe(saveResult, "SAVE. EXPORTS THE PROCESSED AUDIO AS WAV.");
+    ControlHelp::describe(dragResult, "DRAG. DRAG THE PROCESSED WAV FILES ONTO A TRACK OR INTO A FOLDER.");
+    ControlHelp::describe(prompt, "PROMPT. DESCRIBES THE SOUND TO GENERATE. CLICK TO EDIT. HOLD TO RESET.");
+    ControlHelp::describe(negativePrompt, "PROMPT NEGATIVE. DESCRIBES SOUNDS TO AVOID. REQUIRES GUIDANCE.");
 }
 
 void Editor::rememberGuidanceOptions()
@@ -534,11 +560,11 @@ void Editor::timerCallback()
         && !statusParts.contains(processorStatus);
     statusLine.setTooltip(showProcessorDetails ? status + "\n" + processorStatus : status);
 
-    render.setEnabled(hasAraRegions && !rendering);
-    stop.setEnabled(nstProcessor.isRendering());
+    start.primary.setEnabled(hasAraRegions && !rendering);
+    start.secondary.setEnabled(rendering);
     seedLeftControl.setRandomActionEnabled(!rendering);
     seedRightControl.setRandomActionEnabled(!rendering);
-    browseWeights.setEnabled(! nstProcessor.isRendering());
+    loadWeights.primary.setEnabled(!rendering);
     const auto canExport = ! nstProcessor.isRendering()
         && nstProcessor.getExportableResultCount() > 0;
     saveResult.setEnabled(canExport);

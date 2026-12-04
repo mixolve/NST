@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Controls.h"
+#include "ControlHelp.h"
 
 #include "Processor.h"
 #include "ParameterControl.h"
@@ -42,6 +43,7 @@ private:
     void updateGuidanceControls();
     void rememberGuidanceOptions();
     void refreshWeightsStatus();
+    void describeControls();
     void saveResults();
     void dragResults();
     void randomizeSeed(juce::Slider& seed, const juce::Slider& other);
@@ -71,9 +73,8 @@ private:
     nst::ui::RailButton saveResult { "Save" };
     WindowDragHandle windowMoveArea { *this };
     nst::ui::RailButton aboutButton { "ABOUT" };
-    nst::ui::RailButton render { "Process" }, stop { "Stop" },
-                     browseWeights { "Load\nweights" },
-                     downloadWeights { "Download\nweights" };
+    nst::ui::ActionTile start { "Start", "STOP" };
+    nst::ui::ActionTile loadWeights { "Load\nweights", "DOWNLOAD" };
     std::unique_ptr<juce::Component> infoPopup;
     std::unique_ptr<juce::FileChooser> weightsChooser;
     std::unique_ptr<juce::FileChooser> resultChooser;
@@ -81,6 +82,7 @@ private:
     juce::String weightsStatusText;
     void showProgressError(const juce::String&);
     juce::String progressError;
+    nst::ui::ControlHelp controlHelp { *this };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Editor)
 };

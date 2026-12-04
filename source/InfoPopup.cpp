@@ -1,4 +1,5 @@
 #include "InfoPopup.h"
+#include "ControlHelp.h"
 #include "Controls.h"
 
 #include <BinaryData.h>
@@ -22,7 +23,7 @@ void paintAboutText(juce::Graphics& graphics, juce::Rectangle<int> bounds, const
 class MarkdownLinkRow final : public juce::Component
 {
 public:
-    MarkdownLinkRow(const juce::String& title, std::function<void()> onClick)
+    MarkdownLinkRow(const juce::String& title, const juce::String& url, std::function<void()> onClick)
         : link(title, juce::URL {})
     {
         setPaintingIsUnclipped(true);
@@ -36,6 +37,9 @@ public:
         link.setSize(1, nst::ui::controlHeight);
         link.changeWidthToFitText();
         link.onClick = std::move(onClick);
+        nst::ui::ControlHelp::describe(link, url == "nst://licenses"
+            ? juce::String("LICENSES. OPENS THE BUNDLED LICENCES IN YOUR DEFAULT BROWSER.")
+            : title + ". OPENS THIS LINK IN YOUR DEFAULT BROWSER.");
         addAndMakeVisible(link);
 
         juce::AttributedString attributed(title);
@@ -144,7 +148,7 @@ public:
 
             if (url.isNotEmpty())
             {
-                auto link = std::make_unique<MarkdownLinkRow>(nst::ui::uppercaseText(title), [this, url]
+                auto link = std::make_unique<MarkdownLinkRow>(nst::ui::uppercaseText(title), url, [this, url]
                 {
                     if (onLink)
                         onLink(url);
@@ -167,6 +171,7 @@ public:
                     if (address.isNotEmpty())
                     {
                         text->setTooltip("CLICK TO COPY");
+                        nst::ui::ControlHelp::describe(*text, "FEEDBACK. CLICK TO COPY THE EMAIL ADDRESS.");
                         text->setMouseCursor(juce::MouseCursor::PointingHandCursor);
                         juce::Component::SafePointer<TextRow> safeText(text.get());
                         text->onClick = [safeText, email = address.toLowerCase(), original = line, token = address]
@@ -255,22 +260,23 @@ public:
     {
         setWantsKeyboardFocus(true);
         setInterceptsMouseClicks(true, true);
+        nst::ui::ControlHelp::setScope(*this);
         viewport.setName("about-viewport");
         viewport.setWantsKeyboardFocus(false);
         viewport.setViewedComponent(&document, false);
         viewport.setScrollBarsShown(true, false, false, false);
         viewport.setScrollBarThickness(12);
         viewport.getVerticalScrollBar().setLookAndFeel(&scrollStyle);
+        nst::ui::ControlHelp::describe(viewport.getVerticalScrollBar(), "VERTICAL SCROLLBAR. DRAG TO SCROLL THE DOCUMENT.");
         viewport.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
         addAndMakeVisible(viewport);
         back.onClick = [this] { close(); };
+        nst::ui::ControlHelp::describe(back, "BACK. RETURNS TO THE PLUGIN CONTROLS.");
         addAndMakeVisible(back);
         document.onLink = [this] (const juce::String& url)
         {
             if (url == "nst://about")
                 showDocument(BinaryData::about_md, BinaryData::about_mdSize);
-            else if (url == "nst://manual")
-                openDocument("manual.md", BinaryData::manual_md, BinaryData::manual_mdSize);
             else if (url == "nst://licenses")
                 openDocument("licenses.md", BinaryData::licenses_md, BinaryData::licenses_mdSize);
             else if (url.startsWithIgnoreCase("https://") || url.startsWithIgnoreCase("http://"))

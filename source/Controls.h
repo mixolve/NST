@@ -96,6 +96,7 @@ class RailButton : public juce::TextButton
 public:
     enum class Mode { momentary, toggle };
     explicit RailButton(const juce::String& text, Mode mode = Mode::momentary);
+    void reserveBottomStrip() { hasBottomStrip = true; repaint(); }
     void setBottomControl(juce::Component&);
     void resized() override;
 
@@ -106,7 +107,18 @@ protected:
 private:
     juce::Component::SafePointer<juce::Component> bottomControl;
     HoverAnimation hover { *this };
+    bool hasBottomStrip = false;
     bool marqueePending = false;
+};
+
+class ActionTile final : public juce::Component
+{
+public:
+    ActionTile(const juce::String& title, const juce::String& bottomTitle);
+    void resized() override;
+
+    RailButton primary;
+    InlineActionButton secondary;
 };
 
 class ResultDragField final : public juce::Component

@@ -1,4 +1,5 @@
 #include "ChoicePopup.h"
+#include "ControlHelp.h"
 #include "PopupListStyle.h"
 
 ChoicePopup::ChoicePopup(juce::Rectangle<int> anchorBoundsIn,
@@ -16,6 +17,7 @@ ChoicePopup::ChoicePopup(juce::Rectangle<int> anchorBoundsIn,
     setWantsKeyboardFocus(false);
     setMouseClickGrabsKeyboardFocus(false);
     setInterceptsMouseClicks(true, true);
+    nst::ui::ControlHelp::setScope(*this);
     this->selectedIndex = initialSelection;
     getProperties().set("preserveUnderlyingHover", true);
     choiceViewport.setViewedComponent(&choiceContent, false);
@@ -39,6 +41,10 @@ ChoicePopup::ChoicePopup(juce::Rectangle<int> anchorBoundsIn,
     for (int index = 0; index < choices.size(); ++index)
     {
         auto button = std::make_unique<ChoiceButton>(choices[index]);
+        if (choices[index] == "COPY")
+            nst::ui::ControlHelp::describe(*button, "COPY. COPIES THE SELECTED TEXT TO THE CLIPBOARD.");
+        else if (choices[index] == "PASTE")
+            nst::ui::ControlHelp::describe(*button, "PASTE. INSERTS THE CLIPBOARD TEXT.");
         const auto enabled = enabledChoices.empty()
             || (static_cast<size_t>(index) < enabledChoices.size()
                 && enabledChoices[static_cast<size_t>(index)]);

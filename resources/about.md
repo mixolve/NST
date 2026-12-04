@@ -4,8 +4,6 @@ MADE BY MIXOLVE
 
 VIBECODED. V:01
 
-[MANUAL](nst://manual)
-
 [LICENSES](nst://licenses)
 
 
