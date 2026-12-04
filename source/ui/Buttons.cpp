@@ -1,0 +1,84 @@
+#include "ui/Buttons.h"
+#include "ui/Style.h"
+
+namespace nst::ui
+{
+InlineActionButton::InlineActionButton(const juce::String& text) : juce::TextButton(text)
+{
+    setWantsKeyboardFocus(false);
+    setMouseClickGrabsKeyboardFocus(false);
+}
+
+void InlineActionButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
+{
+    const auto inverted = hover.amount(isEnabled() && highlighted && !down) > 0.5f;
+    paintInlineAction(g, getLocalBounds(), getButtonText(), isEnabled(), down || getToggleState(), inverted);
+}
+
+RailButton::RailButton(const juce::String& text, Mode mode)
+    : juce::TextButton(text)
+{
+    setClickingTogglesState(mode == Mode::toggle);
+    setWantsKeyboardFocus(false);
+    setMouseClickGrabsKeyboardFocus(false);
+}
+
+void RailButton::setBottomControl(juce::Component& control)
+{
+    if (bottomControl != nullptr)
+        removeChildComponent(bottomControl.getComponent());
+    bottomControl = &control;
+    reserveBottomStrip();
+    addAndMakeVisible(control);
+    resized();
+}
+
+void RailButton::resized()
+{
+    if (bottomControl != nullptr)
+        bottomControl->setBounds(tileBottomActionBounds(getLocalBounds()));
+}
+
+void RailButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
+{
+    const auto enabled = isEnabled();
+    const auto pressed = enabled && down;
+    const auto bounds = getLocalBounds();
+    const auto rail = tileRailBounds(bounds);
+    const auto caption = tileCaptionBounds(bounds, true, hasBottomStrip);
+    const auto marker = tileMarkerBounds(rail, getToggleState() != pressed ? 1.0 : 0.0);
+    const auto pointer = getLocalPoint(nullptr, juce::Desktop::getMousePosition());
+    const auto hovered = hover.amount(enabled && highlighted && caption.contains(pointer)) > 0.5f;
+    const auto markerHovered = enabled && highlighted && marker.contains(pointer);
+
+    paintTileFrame(g, bounds);
+    paintTileRail(g, rail, marker, enabled, pressed, markerHovered);
+    g.setColour(tileCaptionFill(enabled, pressed, hovered));
+    g.fillRect(caption);
+    g.setColour(tileCaptionInk(enabled, pressed, hovered));
+    if (drawTileCaption(g, getButtonText(), caption))
+        scheduleMarqueeRepaint(*this, marqueePending);
+}
+
+void RailButton::mouseMove(const juce::MouseEvent& event)
+{
+    juce::TextButton::mouseMove(event);
+    repaint();
+}
+
+ActionTile::ActionTile(const juce::String& title, const juce::String& bottomTitle)
+    : primary(title), secondary(bottomTitle)
+{
+    setName(title);
+    setInterceptsMouseClicks(false, true);
+    primary.reserveBottomStrip();
+    addAndMakeVisible(primary);
+    addAndMakeVisible(secondary);
+}
+
+void ActionTile::resized()
+{
+    primary.setBounds(getLocalBounds());
+    secondary.setBounds(tileBottomActionBounds(getLocalBounds()));
+}
+}
