@@ -3,17 +3,18 @@
 
 #include <cmath>
 #include <set>
+#include <tuple>
 
 namespace
 {
 juce::Result writeItem(const nst::ara::RenderedTake& take,
                        const nst::ara::DocumentController& controller,
-                       const juce::File& destination)
+                       juce::Range<juce::int64> range, const juce::File& destination)
 {
     if (take.source == nullptr || ! take.source->isSampleAccessEnabled()
         || take.sourceRate <= 0.0 || take.renderedRate <= 0.0
-        || take.sourceEnd <= take.sourceStart || take.right.size() < 2
-        || (take.dualMode && take.left.size() < 2))
+        || range.isEmpty() || take.audio == nullptr || take.audio->right.size() < 2
+        || (take.dualMode && take.audio->left.size() < 2))
         return juce::Result::fail("ARA result is unavailable");
 
     juce::TemporaryFile temporary(destination);
@@ -32,7 +33,7 @@ juce::Result writeItem(const nst::ara::RenderedTake& take,
 
     juce::ARAAudioSourceReader sourceReader(take.source);
     juce::AudioBuffer<float> source(2, 4096), output(2, 4096);
-    const auto length = take.sourceEnd - take.sourceStart;
+    const auto length = range.getLength();
     const auto centerGain = controller.getCenterGain();
     const auto centerMuted = controller.isCenterMuted();
     const auto centerSolo = controller.isCenterSolo();
@@ -40,7 +41,7 @@ juce::Result writeItem(const nst::ara::RenderedTake& take,
     for (juce::int64 offset = 0; offset < length; offset += 4096)
     {
         const auto count = static_cast<int>(juce::jmin<juce::int64>(4096, length - offset));
-        if (! sourceReader.read(&source, 0, count, take.sourceStart + offset, true, true))
+        if (! sourceReader.read(&source, 0, count, range.getStart() + offset, true, true))
             return juce::Result::fail("Could not read the ARA source");
 
         const auto* sourceLeft = source.getReadPointer(0);
@@ -51,7 +52,7 @@ juce::Result writeItem(const nst::ara::RenderedTake& take,
         for (int i = 0; i < count; ++i)
         {
             const auto mixed = nst::ara::mixRenderedAudio(&take,
-                static_cast<double>(take.sourceStart + offset + i), sourceLeft[i], sourceRight[i],
+                static_cast<double>(range.getStart() + offset + i), sourceLeft[i], sourceRight[i],
                 centerMuted, centerSolo, centerSource, centerGain);
             left[i] = mixed.first;
             right[i] = mixed.second;
@@ -69,7 +70,7 @@ juce::Result writeItem(const nst::ara::RenderedTake& take,
 std::vector<Processor::ExportItem> Processor::collectExportItems() const
 {
     std::vector<ExportItem> items;
-    std::set<std::string> seen;
+    std::set<std::tuple<std::string, juce::int64, juce::int64>> seen;
     for (auto* region : availableAraRegions())
     {
         auto* controller = nst::ara::controllerFor(region);
@@ -78,10 +79,17 @@ std::vector<Processor::ExportItem> Processor::collectExportItems() const
         auto take = controller->currentFor(region);
         if (take == nullptr || take->source == nullptr
             || take->source != region->getAudioModification()->getAudioSource()
-            || ! take->source->isSampleAccessEnabled()
-            || ! seen.insert(take->modificationId.toStdString()).second)
+            || ! take->source->isSampleAccessEnabled())
             continue;
-        items.push_back({ std::move(take), controller });
+        const auto start = region->getStartInAudioModificationSamples();
+        const auto end = region->getEndInAudioModificationSamples();
+        if (end <= start)
+            continue;
+        const auto range = nst::ara::renderedRange(*take, {start, end});
+        if (range.isEmpty() || !seen.emplace(take->modificationId.toStdString(), range.getStart(),
+                                             range.getEnd()).second)
+            continue;
+        items.push_back({std::move(take), controller, range});
     }
     return items;
 }
@@ -111,7 +119,7 @@ juce::Result Processor::exportResults(const juce::File& destination,
                 "NST_" + juce::String(static_cast<int>(index + 1)).paddedLeft('0', 2),
                 ".wav", false)
             : destination.withFileExtension(".wav");
-        const auto result = writeItem(*items[index].take, *items[index].controller, file);
+        const auto result = writeItem(*items[index].take, *items[index].controller, items[index].range, file);
         if (result.failed())
             return result;
         exportedFiles.add(file.getFullPathName());

@@ -8,7 +8,6 @@ namespace nst::ara
 namespace
 {
 constexpr int archiveMagic = 0x4e535432;
-constexpr juce::int64 maxSamples = 200'000'000;
 
 bool readExact(juce::InputStream& input, void* data, int size)
 {
@@ -55,7 +54,7 @@ bool readId(juce::InputStream& input, juce::String& result)
 bool readSamples(juce::InputStream& input, std::vector<float>& samples)
 {
     juce::int64 count;
-    if (!readNumber(input, count) || count < 0 || count > maxSamples) return false;
+    if (!readNumber(input, count) || count < 0 || count > maxArchivedSamples) return false;
     std::array<float, 4096> block;
     // Grow only after bytes arrive, so a truncated archive cannot reserve its advertised size.
     while (count > 0)
@@ -73,7 +72,7 @@ bool validTake(const RenderedTake& take)
 {
     const auto validSamples = [](const auto& values)
     {
-        return values.size() <= static_cast<size_t>(maxSamples)
+        return values.size() <= static_cast<size_t>(maxArchivedSamples)
             && std::all_of(values.begin(), values.end(), [](float value) { return std::isfinite(value); });
     };
     return take.sourceId.isNotEmpty() && take.modificationId.isNotEmpty()
@@ -81,8 +80,8 @@ bool validTake(const RenderedTake& take)
         && take.sourceStart >= 0 && take.sourceEnd > take.sourceStart
         && std::isfinite(take.sourceRate) && take.sourceRate > 0.0
         && std::isfinite(take.renderedRate) && take.renderedRate > 0.0
-        && take.right.size() >= 2 && validSamples(take.left) && validSamples(take.right)
-        && (take.dualMode ? take.left.size() == take.right.size() : take.left.empty());
+        && take.audio != nullptr && take.audio->right.size() >= 2 && validSamples(take.audio->left) && validSamples(take.audio->right)
+        && (take.dualMode ? take.audio->left.size() == take.audio->right.size() : take.audio->left.empty());
 }
 
 bool writeSamples(juce::OutputStream& output, const std::vector<float>& samples)
@@ -109,11 +108,13 @@ bool readRenderArchive(juce::InputStream& input, RenderArchive& result) noexcept
         for (int i = 0; i < count; ++i)
         {
             auto take = std::make_shared<RenderedTake>();
+            auto audio = std::make_shared<GeneratedAudio>();
+            take->audio = audio;
             if (!readId(input, take->sourceId) || !readId(input, take->modificationId)
                 || !readFlag(input, take->dualMode) || !readNumber(input, take->sourceStart)
                 || !readNumber(input, take->sourceEnd) || !readNumber(input, take->sourceRate)
-                || !readNumber(input, take->renderedRate) || !readSamples(input, take->left)
-                || !readSamples(input, take->right) || !validTake(*take)) return false;
+                || !readNumber(input, take->renderedRate) || !readSamples(input, audio->left)
+                || !readSamples(input, audio->right) || !validTake(*take)) return false;
             archive.takes.push_back(std::move(take));
         }
         result = std::move(archive);
@@ -138,8 +139,8 @@ bool writeRenderArchive(juce::OutputStream& output, const RenderArchive& archive
             if (!(output.writeString(take->sourceId) && output.writeString(take->modificationId)
                 && output.writeByte(take->dualMode ? 1 : 0) && output.writeInt64(take->sourceStart)
                 && output.writeInt64(take->sourceEnd) && output.writeDouble(take->sourceRate)
-                && output.writeDouble(take->renderedRate) && writeSamples(output, take->left)
-                && writeSamples(output, take->right))) return false;
+                && output.writeDouble(take->renderedRate) && writeSamples(output, take->audio->left)
+                && writeSamples(output, take->audio->right))) return false;
         return true;
     }
     catch (...) { return false; }

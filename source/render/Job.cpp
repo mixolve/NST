@@ -1,4 +1,5 @@
 #include "render/Job.h"
+#include "render/ChunkPlan.h"
 #include "render/RequiredWeights.h"
 #include "render/TextEncoder.h"
 #include "render/Networks.h"
@@ -22,15 +23,15 @@ std::vector<float> readMono(const juce::File& file) {
     if(!reader->read(&buffer,0,buffer.getNumSamples(),0,true,true)) throw std::runtime_error("Cannot read source WAV");
     std::vector<float> mono(static_cast<size_t>(buffer.getNumSamples()),0.f);
     for(int ch=0;ch<buffer.getNumChannels();++ch) for(int i=0;i<buffer.getNumSamples();++i) mono[static_cast<size_t>(i)]+=buffer.getSample(ch,i)/static_cast<float>(buffer.getNumChannels());
-    if(reader->sampleRate!=44100.0) {
-        const auto length=static_cast<double>(mono.size())*44100.0/reader->sampleRate;
+    if (!juce::approximatelyEqual(reader->sampleRate, static_cast<double>(modelSampleRate))) {
+        const auto length=static_cast<double>(mono.size())*static_cast<double>(modelSampleRate)/reader->sampleRate;
         if (!std::isfinite(length) || length<2 || length>INT_MAX-1) throw std::runtime_error("Invalid resampled audio length");
         const int count=static_cast<int>(std::llround(length));
         std::vector<float> resampled(static_cast<size_t>(count)+1);
         size_t consumed=0,produced=0;
         const auto io=soxr_io_spec(SOXR_FLOAT32_I,SOXR_FLOAT32_I);
         const auto quality=soxr_quality_spec(SOXR_HQ,0);
-        const auto error=soxr_oneshot(reader->sampleRate,44100,1,mono.data(),mono.size(),&consumed,
+        const auto error=soxr_oneshot(reader->sampleRate,modelSampleRate,1,mono.data(),mono.size(),&consumed,
             resampled.data(),resampled.size(),&produced,&io,&quality,nullptr);
         if(error || consumed!=mono.size())throw std::runtime_error(error?error:"Incomplete resampling");
         if (produced<2) throw std::runtime_error("Resampled audio is too short");
@@ -50,7 +51,7 @@ void writeStereo(const juce::File& file,const std::vector<float>& left,const std
     juce::WavAudioFormat wav;
     std::unique_ptr<juce::OutputStream> stream=file.createOutputStream();
     if(!stream) throw std::runtime_error("Cannot create render WAV");
-    auto writer=wav.createWriterFor(stream,juce::AudioFormatWriterOptions{}.withSampleRate(44100).withChannelLayout(juce::AudioChannelSet::stereo()).withBitsPerSample(32));
+    auto writer=wav.createWriterFor(stream,juce::AudioFormatWriterOptions{}.withSampleRate(modelSampleRate).withChannelLayout(juce::AudioChannelSet::stereo()).withBitsPerSample(32));
     if(!writer || !writer->writeFromAudioSampleBuffer(buffer,0,buffer.getNumSamples())) throw std::runtime_error("Cannot write render WAV");
 }
 Tensor guided(const DiT& dit,const Tensor& x,const Tensor& time,const Tensor& cross,const Tensor& global,
@@ -83,7 +84,7 @@ void RenderJob::run(RenderRequest request) {
         if(request.input==request.output)throw std::runtime_error("Render output must differ from input");
         if(!std::isfinite(request.strength) || request.strength<static_cast<float>(minStrength) || request.strength>static_cast<float>(maxStrength)
            || request.steps<1 || request.seedLeft<0 || request.seedLeft>maxSeed || request.seedRight<0 || request.seedRight>maxSeed || request.steps>maxSteps || !std::isfinite(request.cfg) || request.cfg<0.f || request.cfg>4.f
-           || !std::isfinite(request.apg) || request.apg<0.f || request.apg>1.f)
+           || !std::isfinite(request.apg) || request.apg<0.f || request.apg>1.f || !isChunkCount(request.chunkCount))
             throw std::runtime_error("Invalid render settings");
         while(!lock.try_lock_for(std::chrono::milliseconds(50)))check();
         check();
@@ -98,18 +99,10 @@ void RenderJob::run(RenderRequest request) {
         mx::reset_peak_memory();
         auto source = readMono(request.input);
         percentage = 5;
-        constexpr int modelSampleRate = 44100;
-        constexpr int chunkSeconds = 10;
-        constexpr int overlapSeconds = 1;
-        constexpr int chunk = chunkSeconds * modelSampleRate;
-        constexpr int hop = chunk - overlapSeconds * modelSampleRate;
-        constexpr int latentCount = (chunk + 4095) / 4096;
         const auto total = static_cast<int>(source.size());
-        std::vector<int> starts {0};
-        while (total - starts.back() > chunk)
-            starts.push_back(starts.back() + hop);
-
-        const int passes=request.dual?2:1,partCount=passes*static_cast<int>(starts.size());
+        const auto chunks = planChunks(total, request.chunkCount);
+        const int passes = request.dual ? 2 : 1;
+        const int partCount = passes * static_cast<int>(chunks.size());
         std::vector<std::vector<float>> takes;
         double modelSeconds=0;
         const auto useNegativePrompt = request.cfg != 1.f && request.negativePrompt.isNotEmpty();
@@ -126,18 +119,35 @@ void RenderJob::run(RenderRequest request) {
         mx::clear_cache();
 
         for(int pass=0;pass<passes;++pass){
-            std::vector<float> sum(static_cast<size_t>(total),0),weights(static_cast<size_t>(total),0);
-            for(size_t index=0;index<starts.size();++index){
-                check();const auto partStarted=Clock::now();
-                const int start=starts[index],actual=std::min(chunk,total-start),part=pass*static_cast<int>(starts.size())+static_cast<int>(index);
-                const auto report=[&](float fraction){percentage=5+static_cast<int>(90*(static_cast<float>(part)+fraction)/static_cast<float>(partCount));};
-                std::vector<float> mono(static_cast<size_t>(chunk),0);
-                // Match the reference PCM16 intermediate used for audio-to-audio encoding.
-                for(int i=0;i<actual;++i)mono[static_cast<size_t>(i)]=std::floor(std::clamp(source[static_cast<size_t>(start+i)],-1.f,32767.f/32768.f)*32768.f)/32768.f;
-                report(.2f);check();
-                const int padded=latentCount*4096;
-                std::vector<float> stereo(static_cast<size_t>(2*padded),0.f);
-                for(int ch=0;ch<2;++ch)std::copy_n(mono.begin(),std::min(chunk,padded),stereo.begin()+ch*padded);
+            std::vector<float> take(static_cast<size_t>(total));
+            for (size_t index = 0; index < chunks.size(); ++index) {
+                check();
+                const auto partStarted = Clock::now();
+                const auto [start, end] = chunks[index];
+                const auto actual = end - start;
+                if (actual > INT_MAX - (samplesPerLatent - 1))
+                    throw std::runtime_error("Audio block is too long. Select a split in ABOUT.");
+                const auto seconds = static_cast<float>(actual) / modelSampleRate;
+                const auto latentCount = (actual + samplesPerLatent - 1) / samplesPerLatent;
+                const auto padded = latentCount * samplesPerLatent;
+                const auto part = pass * static_cast<int>(chunks.size()) + static_cast<int>(index);
+                const auto report = [&](float fraction)
+                {
+                    percentage = 5 + static_cast<int>(90 * (static_cast<float>(part) + fraction)
+                                                       / static_cast<float>(partCount));
+                };
+
+                std::vector<float> stereo(2 * static_cast<size_t>(padded), 0.f);
+                // Keep the reference PCM16 quantization before encoding.
+                for (int i = 0; i < actual; ++i)
+                {
+                    const auto sample = std::clamp(source[static_cast<size_t>(start + i)], -1.f, 32767.f / 32768.f);
+                    const auto quantized = std::floor(sample * 32768.f) / 32768.f;
+                    stereo[static_cast<size_t>(i)] = quantized;
+                    stereo[static_cast<size_t>(padded) + static_cast<size_t>(i)] = quantized;
+                }
+                report(.2f);
+                check();
                 auto audio=Tensor(stereo.data(),{1,2,padded},mx::float32);
                 auto patches=mx::reshape(mx::transpose(mx::reshape(audio,{1,2,padded/256,256}),{0,1,3,2}),{1,512,padded/256});
                 Tensor initial=mx::zeros({1});
@@ -150,9 +160,9 @@ void RenderJob::run(RenderRequest request) {
                 const uint64_t seed=static_cast<uint64_t>((request.dual && pass==0?request.seedLeft:request.seedRight)+static_cast<int>(index));
                 {
                     DiT dit(request.weights.getChildFile(diffusionWeights),dtype,check);
-                    auto [cross,global]=dit.conditioning(embeds,mask,static_cast<float>(chunkSeconds));
+                    auto [cross,global]=dit.conditioning(embeds,mask,seconds);
                     std::optional<Tensor> negative;
-                    if(request.cfg!=1.f)negative=useNegativePrompt?dit.conditioning(negativeEmbeds,negativeMask,static_cast<float>(chunkSeconds)).first:mx::zeros_like(cross);
+                    if(request.cfg!=1.f)negative=useNegativePrompt?dit.conditioning(negativeEmbeds,negativeMask,seconds).first:mx::zeros_like(cross);
                     auto key=mx::random::key(seed);
                     auto noise=mx::random::normal({1,256,latentCount},dtype,key);
                     sampled=initial*Tensor(1-request.strength,dtype)+noise*Tensor(request.strength,dtype);
@@ -181,24 +191,24 @@ void RenderJob::run(RenderRequest request) {
                 }
                 auto generated=mx::reshape(sliceAxis(decoded,1,1,2),{1,padded});mx::eval(generated);
                 const float* data=generated.data<float>();
-                for(int i=0;i<actual;++i){
-                    float blend=1;
-                    if(index){const int fade=std::min(chunk-(start-starts[index-1]),actual);if(i<fade)blend*=fade==1?.001f:.001f+.999f*static_cast<float>(i)/static_cast<float>(fade-1);}
-                    if(index+1<starts.size()){const int fade=std::min(start+actual-starts[index+1],actual);if(i>=actual-fade)blend*=fade==1?1.f:1.f-.999f*static_cast<float>(i-(actual-fade))/static_cast<float>(fade-1);}
-                    sum[static_cast<size_t>(start+i)]+=data[i]*blend;weights[static_cast<size_t>(start+i)]+=blend;
+                const auto overlap = index == 0 ? 0 : chunks[index - 1].end - start;
+                for (int i = 0; i < overlap; ++i)
+                {
+                    auto& sample = take[static_cast<size_t>(start + i)];
+                    sample = std::lerp(sample, data[i], static_cast<float>(i + 1) / static_cast<float>(overlap + 1));
                 }
+                std::copy(data + overlap, data + actual, take.begin() + start + overlap);
                 modelSeconds+=std::chrono::duration<double>(Clock::now()-partStarted).count();report(1.f);mx::clear_cache();
             }
-            for(size_t i=0;i<sum.size();++i)sum[i]/=std::max(weights[i],1e-8f);
             double sourceEnergy=0,takeEnergy=0;
-            for(size_t i=0;i<sum.size();++i){sourceEnergy+=double(source[i])*source[i];takeEnergy+=double(sum[i])*sum[i];}
+            for(size_t i=0;i<take.size();++i){sourceEnergy+=double(source[i])*source[i];takeEnergy+=double(take[i])*take[i];}
             const double takeRms=std::sqrt(takeEnergy/total);
-            if(takeRms>1e-8){const float gain=static_cast<float>(std::min(2.0,.85*std::sqrt(sourceEnergy/total)/takeRms));for(auto& value:sum)value*=gain;}
-            takes.push_back(std::move(sum));
+            if(takeRms>1e-8){const float gain=static_cast<float>(std::min(2.0,.85*std::sqrt(sourceEnergy/total)/takeRms));for(auto& value:take)value*=gain;}
+            takes.push_back(std::move(take));
         }
         check();writeStereo(request.output,request.dual?takes[0]:source,takes.back());
         const auto wall=std::chrono::duration<double>(Clock::now()-started).count();
-        request.log.replaceWithText("NST_RENDER_TIMING MODEL: "+juce::String(modelSeconds,2)+" S | TOTAL: "+juce::String(wall,2)+" S | CHUNKS: "+juce::String(partCount)+" | PEAK MODEL MEMORY: "+juce::String(static_cast<double>(mx::get_peak_memory())/1e9,2)+" GB\n");
+        request.log.replaceWithText("NST_RENDER_TIMING MODEL: "+juce::String(modelSeconds,2)+" S | TOTAL: "+juce::String(wall,2)+" S | BLOCKS: "+juce::String(static_cast<int>(chunks.size()))+" | CHUNKS: "+juce::String(partCount)+" | PEAK MODEL MEMORY: "+juce::String(static_cast<double>(mx::get_peak_memory())/1e9,2)+" GB\n");
         result = 0;
     }catch(const Cancelled&){request.log.replaceWithText("Render stopped\n");result=143;}
      catch(const std::exception& e){request.log.replaceWithText(juce::String::fromUTF8(e.what())+"\n");result=1;}

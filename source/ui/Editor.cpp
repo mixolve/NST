@@ -39,6 +39,11 @@ Editor::Editor(Processor& p)
     negativePrompt.setName("prompt-negative-value");
     statusLine.setName("weights-status");
     renderProgress.setName("progress");
+    renderProgress.setFullSource(nstProcessor.getSavedRenderFullSource());
+    renderProgress.onScopeChange = [this](bool fullSource)
+    {
+        nstProcessor.setRenderFullSource(fullSource);
+    };
 
     strength.setRange(nst::minStrength, nst::maxStrength, 0.0001);
     strength.textFromValueFunction = [] (double value)
@@ -111,6 +116,9 @@ Editor::Editor(Processor& p)
 
     aboutButton.setName("info");
     aboutButton.onClick = [this] { showAboutPage(); };
+    aboutButton.setBottomControl(chunkSplit);
+    chunkSplit.setChunkCount(nstProcessor.getSavedChunkCount());
+    chunkSplit.onChange = [this] (int count) { nstProcessor.setChunkCount(count); };
     saveResult.setBottomControl(dragResult);
     dragResult.onBeginDrag = [this] { dragResults(); };
     saveResult.onClick = [this] { saveResults(); };
@@ -389,7 +397,7 @@ void Editor::describeControls()
     ControlHelp::describe(apgControl, "APG. SETS ADAPTIVE PROJECTED GUIDANCE. APG IS APPLIED WHEN CFG IS ABOVE 1.");
     ControlHelp::describe(seedLeftControl, "SEED L. SETS THE RANDOM SEED FOR THE GENERATED LEFT CHANNEL. AVAILABLE IN CENTER + L/R.");
     ControlHelp::describe(seedRightControl, "SEED R. SETS THE RANDOM SEED FOR THE GENERATED RIGHT CHANNEL.");
-    ControlHelp::describe(start.primary, "START. PROCESSES THE AVAILABLE ARA AUDIO WITH THE LOADED WEIGHTS.");
+    ControlHelp::describe(start.primary, "START. RENDERS THE AVAILABLE ARA AUDIO IN THE SELECTED SCOPE.");
     ControlHelp::describe(start.secondary, "STOP. CANCELS THE CURRENT RENDER.");
     ControlHelp::describe(renderProgress, "PROGRESS. THE TOP NUMBER SHOWS 00-99. THE LOWER LINE SHOWS THE CURRENT ITEM AND TOTAL.");
     ControlHelp::describe(saveResult, "SAVE. EXPORTS THE PROCESSED AUDIO AS WAV.");
@@ -456,6 +464,8 @@ void Editor::restoreProcessorState()
     negativePrompt.cancelEditing();
     strength.setValue(nstProcessor.getSavedStrength(), juce::dontSendNotification);
     steps.setValue(nstProcessor.getSavedSteps(), juce::dontSendNotification);
+    renderProgress.setFullSource(nstProcessor.getSavedRenderFullSource());
+    chunkSplit.setChunkCount(nstProcessor.getSavedChunkCount());
     centerGain.setValue(nstProcessor.getSavedCenterGainDb(), juce::dontSendNotification);
     cfg.setValue(nstProcessor.getSavedCfg(), juce::dontSendNotification);
     apg.setValue(nstProcessor.getSavedApg(), juce::dontSendNotification);
@@ -484,7 +494,7 @@ void Editor::timerCallback()
     const auto hasAraRegions = araBound && nstProcessor.hasAraAudioRegions();
     const auto rendering = nstProcessor.isRendering();
     const auto percent = rendering ? juce::jlimit(0, 99, nstProcessor.getProgressPercent()) : 0;
-    const auto completedSeconds = nstProcessor.getCompletedRenderSeconds();
+    const auto elapsed = nstProcessor.getRenderElapsedSeconds();
     const auto processorStatus = nstProcessor.getStatus();
 
     auto progressReadout = juce::String(percent).paddedLeft('0', 2);
@@ -494,6 +504,8 @@ void Editor::timerCallback()
     renderProgress.setText(std::move(progressReadout));
 
     juce::StringArray statusParts;
+    if (elapsed)
+        statusParts.add(nst::ui::formatRenderElapsed(*elapsed));
     const auto showRenderStatus = araBound && (hasAraRegions || rendering);
     const auto error = exportError.isNotEmpty() ? exportError
                        : nstProcessor.hasRenderError() ? processorStatus : juce::String();
@@ -503,16 +515,9 @@ void Editor::timerCallback()
         statusParts.add("ERROR: " + error);
     else
     {
-        if (!rendering && completedSeconds >= 0.0)
-        {
-            const auto seconds = static_cast<juce::int64>(completedSeconds);
-            statusParts.add(juce::String(seconds / 3600).paddedLeft('0', 2)
-                + ":" + juce::String((seconds / 60) % 60).paddedLeft('0', 2)
-                + ":" + juce::String(seconds % 60).paddedLeft('0', 2));
-        }
-        if (completedSeconds >= 0.0 && nstProcessor.getSkippedSideItemCount() > 0)
+        if (!rendering && elapsed && nstProcessor.getSkippedSideItemCount() > 0)
             statusParts.add("SKIP " + juce::String(nstProcessor.getSkippedSideItemCount()));
-        if (processorStatus.isNotEmpty() && (rendering || completedSeconds >= 0.0
+        if (processorStatus.isNotEmpty() && (rendering || elapsed
             || processorStatus == "NO SIDE TO PROCESS" || processorStatus == "Render stopped"))
             statusParts.add(processorStatus);
     }
@@ -532,6 +537,8 @@ void Editor::timerCallback()
 
     start.primary.setEnabled(hasAraRegions && !rendering);
     start.secondary.setEnabled(rendering);
+    renderProgress.setScopeEnabled(!rendering);
+    chunkSplit.setEnabled(!rendering);
     seedLeftControl.setRandomActionEnabled(!rendering);
     seedRightControl.setRandomActionEnabled(!rendering);
     loadWeights.primary.setEnabled(!rendering);

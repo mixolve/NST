@@ -2,7 +2,7 @@ MADE BY MIXOLVE
 
 [WEB](https://mixolve.cc/)
 
-VIBECODED.
+VIBECODED. V01
 
 [LICENSES](nst://licenses)
 

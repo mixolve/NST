@@ -2,11 +2,17 @@
 #include <JuceHeader.h>
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <utility>
 #include <vector>
 
 namespace nst::ara
 {
+struct GeneratedAudio
+{
+    std::vector<float> left, right;
+};
+
 struct RenderedTake
 {
     juce::ARAAudioSource* source = nullptr;
@@ -15,8 +21,14 @@ struct RenderedTake
     juce::int64 sourceStart = 0, sourceEnd = 0;
     double sourceRate = 44100.0, renderedRate = 44100.0;
     bool dualMode = false;
-    std::vector<float> left, right;
+    std::shared_ptr<const GeneratedAudio> audio;
 };
+
+inline juce::Range<juce::int64> renderedRange(const RenderedTake& take,
+                                               juce::Range<juce::int64> region) noexcept
+{
+    return region.getIntersectionWith({take.sourceStart, take.sourceEnd});
+}
 
 inline float centerSample(float left, float right, int source) noexcept
 {
@@ -45,14 +57,14 @@ inline std::pair<float, float> mixRenderedAudio(const RenderedTake* take, double
 {
     const auto center = muted ? 0.0f : centerGain * centerSample(left, right, centerSource);
     if (solo) return { center, center };
-    if (take == nullptr || coordinate < static_cast<double>(take->sourceStart)
+    if (take == nullptr || take->audio == nullptr || coordinate < static_cast<double>(take->sourceStart)
         || coordinate >= static_cast<double>(take->sourceEnd)) return { left, right };
     const auto position = (coordinate - static_cast<double>(take->sourceStart))
         * take->renderedRate / take->sourceRate;
     if (take->dualMode)
-        return { center + sampleAt(take->left, position), center + sampleAt(take->right, position) };
-    if (position >= 0.0 && position < static_cast<double>(take->right.size()))
-        right = sampleAt(take->right, position);
+        return { center + sampleAt(take->audio->left, position), center + sampleAt(take->audio->right, position) };
+    if (position >= 0.0 && position < static_cast<double>(take->audio->right.size()))
+        right = sampleAt(take->audio->right, position);
     return { left, right };
 }
 }

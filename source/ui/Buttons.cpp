@@ -3,7 +3,8 @@
 
 namespace nst::ui
 {
-InlineActionButton::InlineActionButton(const juce::String& text) : juce::TextButton(text)
+InlineActionButton::InlineActionButton(const juce::String& text, bool keepSelectionVisibleIn)
+    : juce::TextButton(text), keepSelectionVisible(keepSelectionVisibleIn)
 {
     setWantsKeyboardFocus(false);
     setMouseClickGrabsKeyboardFocus(false);
@@ -11,8 +12,11 @@ InlineActionButton::InlineActionButton(const juce::String& text) : juce::TextBut
 
 void InlineActionButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
 {
-    const auto inverted = hover.amount(isEnabled() && highlighted && !down) > 0.5f;
-    paintInlineAction(g, getLocalBounds(), getButtonText(), isEnabled(), down || getToggleState(), inverted);
+    const auto selected = getToggleState();
+    const auto showSelection = keepSelectionVisible && selected;
+    const auto inverted = hover.amount(isEnabled() && highlighted && !down && !showSelection) > 0.5f;
+    paintInlineAction(g, getLocalBounds(), getButtonText(), isEnabled() || showSelection,
+                      down || selected, inverted && !showSelection);
 }
 
 RailButton::RailButton(const juce::String& text, Mode mode)

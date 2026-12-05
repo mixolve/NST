@@ -2,6 +2,7 @@
 
 #include "ui/Buttons.h"
 #include "ui/Choice.h"
+#include "ui/ChunkSplit.h"
 #include "ui/Progress.h"
 #include "ui/ResultDrag.h"
 #include "ui/Status.h"
@@ -69,6 +70,7 @@ private:
     nst::ui::ResultDragField dragResult;
     nst::ui::RailButton saveResult { "Save" };
     WindowDragHandle windowMoveArea { *this };
+    nst::ui::ChunkSplit chunkSplit;
     nst::ui::RailButton aboutButton { "ABOUT" };
     nst::ui::ActionTile start { "Start", "STOP" };
     nst::ui::ActionTile loadWeights { "Load\nweights", "DOWNLOAD" };

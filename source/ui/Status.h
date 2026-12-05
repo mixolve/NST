@@ -4,6 +4,8 @@
 
 namespace nst::ui
 {
+juce::String formatRenderElapsed(double seconds);
+
 class PassiveStatusLine final : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
 {
 public:

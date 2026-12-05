@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ara/Document.h"
+#include "ara/RenderTargets.h"
 #include "plugin/ReaperKeyboard.h"
 
 #include <JuceHeader.h>
@@ -52,6 +53,8 @@ public:
     void setModeOptions(bool dualMode, int centerSource, int seedLeft, int seedRight);
     void setGenerationOptions(double strength, int steps, const juce::String& prompt);
     void setGuidanceOptions(double cfg, double apg, const juce::String& negativePrompt);
+    void setRenderFullSource(bool fullSource);
+    void setChunkCount(int count);
     void setWeightsDirectory(const juce::String& path);
     void cancelRender();
     bool hasAraAudioRegions() const;
@@ -61,10 +64,12 @@ public:
     int getProgressPercent() const { return progressPercent; }
     struct RenderItemPosition { size_t current, total; };
     std::optional<RenderItemPosition> getActiveRenderItem() const;
-    double getCompletedRenderSeconds() const { return completedRenderSeconds; }
+    std::optional<double> getRenderElapsedSeconds() const;
     const juce::String& getStatus() const { return status; }
     double getSavedStrength() const { return savedStrength; }
     int getSavedSteps() const { return savedSteps; }
+    bool getSavedRenderFullSource() const { return savedRenderFullSource; }
+    int getSavedChunkCount() const { return savedChunkCount; }
     int getSavedSeedRight() const { return savedSeedRight; }
     int getSavedSeedLeft() const { return savedSeedLeft; }
     bool getSavedCenterMode() const { return savedCenterMode; }
@@ -91,30 +96,26 @@ private:
     bool pendingDocumentIsCurrent() const;
     void clearRenderBatch(bool notifyHost);
     void cleanupPendingFiles();
+    void stopRenderTimer();
     struct ExportItem
     {
         std::shared_ptr<const nst::ara::RenderedTake> take;
         nst::ara::DocumentController* controller = nullptr;
+        juce::Range<juce::int64> range;
     };
     std::vector<ExportItem> collectExportItems() const;
-    struct RenderTarget
-    {
-        juce::String sourceId, modificationId;
-        juce::int64 start = 0, end = 0;
-        double playbackStart = 0.0;
-    };
     struct RenderSettings
     {
         double strength = 0.3, cfg = 1.0, apg = 1.0;
         int steps = 8, seedLeft = 0, seedRight = 0, centerSource = 2;
         bool dualMode = false;
         juce::String prompt, negativePrompt, weightsDirectory;
+        int chunkCount = 1;
     };
     std::vector<juce::ARAPlaybackRegion*> availableAraRegions() const;
     bool startNextRender();
-    bool renderRegion(juce::ARAPlaybackRegion*, juce::int64 start, juce::int64 end,
-                      const RenderSettings&);
-    std::vector<RenderTarget> batchTargets;
+    bool renderSource(juce::ARAAudioSource&, juce::Range<juce::int64>, const RenderSettings&);
+    std::vector<nst::ara::RenderTarget> batchTargets;
     size_t batchIndex = 0;
     nst::ara::DocumentController* batchController = nullptr;
     RenderSettings batchSettings;
@@ -125,8 +126,8 @@ private:
     bool renderFailed = false;
     int progressPercent = 0;
     int skippedSideItemCount = 0;
-    double renderStartedMilliseconds = 0.0;
-    double completedRenderSeconds = -1.0;
+    std::optional<double> renderStartedMilliseconds;
+    std::optional<double> lastRenderSeconds;
     juce::String renderTimingDetails;
     juce::String status;
     juce::File pendingWorkDirectory;
@@ -135,12 +136,11 @@ private:
     bool pendingDualMode = false;
     std::weak_ptr<const std::atomic<uint64_t>> pendingDocumentState;
     uint64_t pendingDocumentRevision = 0;
-    juce::String pendingSourceId;
-    juce::String pendingModificationId;
-    juce::int64 pendingStart = 0, pendingEnd = 0;
     double pendingRate = 44100.0;
     double savedStrength = 0.3;
     int savedSteps = 8;
+    int savedChunkCount = 1;
+    bool savedRenderFullSource = true;
     int savedSeedRight = 0;
     int savedSeedLeft = 0;
     bool savedCenterMode = nst::defaultCenterMode;

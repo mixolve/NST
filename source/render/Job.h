@@ -8,6 +8,7 @@ struct RenderRequest {
     juce::File input,output,weights,log;
     float strength=0.3f,cfg=1.f,apg=1.f;
     int steps=8,seedLeft=0,seedRight=0;
+    int chunkCount = 1;
     bool dual=false;
     juce::String prompt,negativePrompt;
 };

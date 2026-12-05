@@ -75,8 +75,8 @@ public:
 private:
     void timerCallback() override
     {
-        const auto* peer = owner.getTopLevelComponent()->getPeer();
-        if (!owner.isShowing() || (peer != nullptr ? !peer->isFocused() : !owner.hasKeyboardFocus(true)))
+        // A docked host can keep keyboard focus while the pointer is over the plugin.
+        if (!owner.isShowing() || !juce::Process::isForegroundProcess())
         {
             setText({});
             return;

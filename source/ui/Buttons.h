@@ -8,10 +8,11 @@ namespace nst::ui
 class InlineActionButton final : public juce::TextButton
 {
 public:
-    explicit InlineActionButton(const juce::String& text);
+    explicit InlineActionButton(const juce::String& text, bool keepSelectionVisible = false);
     void paintButton(juce::Graphics&, bool highlighted, bool down) override;
 
 private:
+    const bool keepSelectionVisible;
     HoverAnimation hover { *this };
 };
 

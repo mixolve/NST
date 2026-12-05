@@ -15,7 +15,7 @@ class DocumentController final : public juce::ARADocumentControllerSpecialisatio
 public:
     using RenderedTakes = std::map<std::string, std::shared_ptr<const RenderedTake>>;
     using juce::ARADocumentControllerSpecialisation::ARADocumentControllerSpecialisation;
-    void publish(std::shared_ptr<const RenderedTake> take, bool notifyHost = true);
+    void publish(std::vector<std::shared_ptr<const RenderedTake>> takes);
     void notifyRenderResultsChanged();
     std::shared_ptr<const std::atomic<uint64_t>> getStateToken() const { return stateToken; }
     std::shared_ptr<const RenderedTake> currentFor(juce::ARAPlaybackRegion*) const;

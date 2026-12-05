@@ -43,6 +43,5 @@ private:
     OutsideClickListener outsideClicks { *this };
     std::function<void()> onOutsideClick;
     std::unique_ptr<juce::Component> contextMenu;
-    unsigned int contextMenuGeneration = 0;
 };
 

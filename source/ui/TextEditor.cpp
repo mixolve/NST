@@ -69,7 +69,6 @@ bool CopyPasteTextEditor::closeContextMenu()
 {
     if (contextMenu == nullptr) return false;
 
-    ++contextMenuGeneration;
     contextMenu.reset();
     return true;
 }
@@ -130,31 +129,41 @@ void CopyPasteTextEditor::mouseDown(const juce::MouseEvent& event)
         juce::TextEditor::mouseDown(event);
         return;
     }
-    auto* scope = getTopLevelComponent();
+    auto* scope = editScope.getComponent();
+    if (scope == nullptr)
+        scope = findParentComponentOfClass<juce::AudioProcessorEditor>();
+    if (scope == nullptr)
+        scope = getTopLevelComponent();
+
     closeContextMenu();
-    const auto generation = ++contextMenuGeneration;
     const auto selection = getHighlightedRegion();
-    auto anchor = juce::Rectangle<int>(std::max(96, getWidth()), nst::ui::controlHeight);
-    anchor.setCentre(scope->getLocalPoint(this, event.getPosition()));
+    const auto anchor = scope->getLocalPoint(this, event.getPosition());
     auto popup = std::make_unique<ClipboardMenu>(anchor, !selection.isEmpty(), !isReadOnly(),
-        [safeThis = juce::Component::SafePointer<CopyPasteTextEditor>(this), selection, generation](int choice)
+        [editor = juce::Component::SafePointer<CopyPasteTextEditor>(this), selection]
+        (std::optional<ClipboardMenu::Action> action)
         {
-            if (safeThis == nullptr || safeThis->contextMenuGeneration != generation) return;
-            safeThis->setHighlightedRegion(selection);
-            safeThis->performPopupMenuAction(choice == 0 ? juce::StandardApplicationCommandIDs::copy
-                                                        : juce::StandardApplicationCommandIDs::paste);
-        },
-        [safeThis = juce::Component::SafePointer<CopyPasteTextEditor>(this), generation]
-        {
-            if (safeThis == nullptr || safeThis->contextMenuGeneration != generation) return;
-            safeThis->closeContextMenu();
-            if (safeThis->isShowing()) safeThis->grabKeyboardFocus();
+            if (editor == nullptr)
+                return;
+
+            // Pasting can change the editor. Dismiss the menu before running the action.
+            editor->closeContextMenu();
+            if (action)
+            {
+                editor->setHighlightedRegion(selection);
+                editor->performPopupMenuAction(*action == ClipboardMenu::Action::paste
+                    ? juce::StandardApplicationCommandIDs::paste
+                    : juce::StandardApplicationCommandIDs::copy);
+            }
+            if (editor != nullptr && editor->isShowing())
+                editor->grabKeyboardFocus();
         });
     popup->setName("text-edit-context-menu");
     scope->addAndMakeVisible(*popup);
     popup->setBounds(scope->getLocalBounds());
     popup->toFront(false);
     contextMenu = std::move(popup);
+    if (isCurrentlyModal())
+        contextMenu->enterModalState(false, nullptr, false);
 }
 
 void CopyPasteTextEditor::addPopupMenuItems(juce::PopupMenu& menu, const juce::MouseEvent*)

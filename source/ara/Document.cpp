@@ -34,20 +34,13 @@ private:
 };
 }
 
-void DocumentController::publish(std::shared_ptr<const RenderedTake> take, bool notifyHost)
+void DocumentController::publish(std::vector<std::shared_ptr<const RenderedTake>> takes)
 {
-    if (take == nullptr)
-        std::atomic_store(&rendered, std::shared_ptr<const RenderedTakes>{});
-    else if (take->modification != nullptr && take->modificationId.isNotEmpty())
-    {
-        const auto previous = std::atomic_load(&rendered);
-        auto updated = std::make_shared<RenderedTakes>(previous != nullptr
-            ? *previous : RenderedTakes{});
+    const auto previous = std::atomic_load(&rendered);
+    auto updated = std::make_shared<RenderedTakes>(previous != nullptr ? *previous : RenderedTakes{});
+    for (auto& take : takes)
         (*updated)[take->modificationId.toStdString()] = std::move(take);
-        std::atomic_store(&rendered, std::shared_ptr<const RenderedTakes>(std::move(updated)));
-    }
-    if (notifyHost)
-        notifyRenderResultsChanged();
+    std::atomic_store(&rendered, std::shared_ptr<const RenderedTakes>(std::move(updated)));
 }
 
 void DocumentController::notifyRenderResultsChanged()
@@ -121,7 +114,7 @@ void DocumentController::didUpdateAudioModificationProperties(juce::ARAAudioModi
     pendingClones.erase(found);
     take->modification = modification;
     take->modificationId = juce::String::fromUTF8(modification->getPersistentID().c_str());
-    publish(std::move(take), false);
+    publish({std::move(take)});
 }
 
 void DocumentController::willBeginEditing(juce::ARADocument*) { editLock.enterWrite(); }

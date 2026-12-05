@@ -1,4 +1,5 @@
-#include "ara/QueuedRegion.h"
+#include "ara/Archive.h"
+#include "render/ChunkPlan.h"
 #include "ara/Renderers.h"
 #include "render/RequiredWeights.h"
 #include "plugin/Processor.h"
@@ -13,6 +14,16 @@
 
 namespace
 {
+juce::ARAAudioSource* findAudioSource(nst::ara::DocumentController& controller, const std::string& id)
+{
+    const auto& sources = controller.getDocument()->getAudioSources<juce::ARAAudioSource>();
+    const auto found = std::find_if(sources.begin(), sources.end(), [&id](auto* source)
+    {
+        return source->getPersistentID() == id;
+    });
+    return found != sources.end() ? *found : nullptr;
+}
+
 double stateNumber(const juce::XmlElement& xml, const char* name, double fallback)
 {
     if (!xml.hasAttribute(name)) return fallback;
@@ -112,6 +123,8 @@ void Processor::getStateInformation(juce::MemoryBlock& result)
     juce::XmlElement xml("NST");
     xml.setAttribute("strength", savedStrength);
     xml.setAttribute("steps", savedSteps);
+    xml.setAttribute("chunkCount", savedChunkCount);
+    xml.setAttribute("renderFullSource", savedRenderFullSource);
     xml.setAttribute("seedRight", savedSeedRight);
     xml.setAttribute("seedLeft", savedSeedLeft);
     xml.setAttribute("dualMode", savedCenterMode);
@@ -139,6 +152,9 @@ void Processor::setStateInformation(const void* data, int bytes)
         const auto strength = stateNumber(*xml, "strength", 0.3);
         savedStrength = juce::jlimit(nst::minStrength, nst::maxStrength, strength);
         savedSteps = juce::jlimit(1, nst::maxSteps, xml->getIntAttribute("steps", 8));
+        const auto chunkCount = xml->getIntAttribute("chunkCount", 1);
+        savedChunkCount = nst::isChunkCount(chunkCount) ? chunkCount : 1;
+        savedRenderFullSource = xml->getBoolAttribute("renderFullSource", true);
         savedSeedRight = juce::jlimit(0, nst::maxSeed, xml->getIntAttribute("seedRight", savedSeedRight));
         savedSeedLeft = juce::jlimit(0, nst::maxSeed, xml->getIntAttribute("seedLeft", savedSeedLeft));
         savedCenterMode = xml->getBoolAttribute("dualMode", nst::defaultCenterMode);
@@ -208,6 +224,7 @@ bool Processor::renderAraAudio(double strength, int steps, int seedLeft,
     }
     renderFailed = true;
     skippedSideItemCount = 0;
+    lastRenderSeconds.reset();
     const auto requestedAt = juce::Time::getMillisecondCounterHiRes();
     if (! isBoundToARA())
     {
@@ -216,7 +233,7 @@ bool Processor::renderAraAudio(double strength, int steps, int seedLeft,
     }
     if (! std::isfinite(strength) || strength < nst::minStrength || strength > nst::maxStrength || steps < 1 || steps > nst::maxSteps)
     {
-        status = "Check strength (0.1-0.8) and steps (1-16)";
+        status = "Check strength (0-100) and steps (1-16)";
         return false;
     }
     if (! std::isfinite(cfg) || cfg < 0.0 || cfg > 4.0
@@ -260,7 +277,7 @@ bool Processor::renderAraAudio(double strength, int steps, int seedLeft,
         status = "ARA document is unavailable";
         return false;
     }
-    std::vector<RenderTarget> targets;
+    std::vector<nst::ara::RenderTarget> targets;
     for (auto* region : regions)
     {
         if (region == nullptr || nst::ara::controllerFor(region) != controller)
@@ -272,26 +289,13 @@ bool Processor::renderAraAudio(double strength, int steps, int seedLeft,
             status = "ARA did not grant access to the source audio";
             return false;
         }
-        const auto start = juce::jmax<juce::int64>(0,
-            region->getStartInAudioModificationSamples());
-        const auto end = juce::jmin<juce::int64>(source->getSampleCount(),
-            region->getEndInAudioModificationSamples());
-        if (end <= start || source->getSampleRate() <= 0.0)
+        if (source->getSampleRate() <= 0.0)
             continue;
-        const auto modificationId = juce::String::fromUTF8(
-            modification->getPersistentID().c_str());
-        auto found = std::find_if(targets.begin(), targets.end(), [&] (const auto& target)
-            { return target.modificationId == modificationId; });
-        if (found == targets.end())
-            targets.push_back({ juce::String::fromUTF8(source->getPersistentID().c_str()),
-                                modificationId, start, end, region->getStartInPlaybackTime() });
-        else
-        {
-            found->start = juce::jmin(found->start, start);
-            found->end = juce::jmax(found->end, end);
-            found->playbackStart = juce::jmin(found->playbackStart,
-                                              region->getStartInPlaybackTime());
-        }
+
+        nst::ara::addRenderTarget(targets, savedRenderFullSource, source->getPersistentID(),
+            modification->getPersistentID(), source->getSampleCount(),
+            region->getStartInAudioModificationSamples(), region->getEndInAudioModificationSamples(),
+            region->getStartInPlaybackTime());
     }
     if (targets.empty())
     {
@@ -303,22 +307,17 @@ bool Processor::renderAraAudio(double strength, int steps, int seedLeft,
         juce::AudioBuffer<float> block(2, 4096);
         for (auto it = targets.begin(); it != targets.end();)
         {
-            auto match = std::find_if(regions.begin(), regions.end(), [&] (auto* region)
-            {
-                auto* modification = region != nullptr ? region->getAudioModification() : nullptr;
-                return modification != nullptr && juce::String::fromUTF8(
-                    modification->getPersistentID().c_str()) == it->modificationId;
-            });
-            auto* source = match != regions.end() ? (*match)->getAudioModification()->getAudioSource() : nullptr;
+            auto* source = findAudioSource(*controller, it->sourceId);
             bool hasSide = false;
             if (source != nullptr && source->getChannelCount() >= 2)
             {
                 juce::ARAAudioSourceReader sideReader(source);
                 double sideEnergy = 0.0, sourceEnergy = 0.0;
-                for (auto pos = it->start; pos < it->end; pos += block.getNumSamples())
+                const auto sourceEnd = it->range.getEnd();
+                for (auto pos = it->range.getStart(); pos < sourceEnd; pos += block.getNumSamples())
                 {
                     const auto count = static_cast<int>(juce::jmin<juce::int64>(
-                        block.getNumSamples(), it->end - pos));
+                        block.getNumSamples(), sourceEnd - pos));
                     if (! sideReader.read(&block, 0, count, pos, true, true))
                     {
                         status = "Could not read audio for Side analysis";
@@ -336,7 +335,7 @@ bool Processor::renderAraAudio(double strength, int steps, int seedLeft,
                     }
                 }
                 // The absolute floor and the source-relative floor both exclude numerical residue.
-                hasSide = sideEnergy > static_cast<double>(it->end - it->start) * 1.0e-9
+                hasSide = sideEnergy > static_cast<double>(it->range.getLength()) * 1.0e-9
                     && sideEnergy > sourceEnergy * 1.0e-6;
             }
             if (! hasSide)
@@ -350,7 +349,6 @@ bool Processor::renderAraAudio(double strength, int steps, int seedLeft,
         if (targets.empty())
         {
             progressPercent = 0;
-            completedRenderSeconds = -1.0;
             renderFailed = false;
             status = "NO SIDE TO PROCESS";
             return false;
@@ -363,13 +361,12 @@ bool Processor::renderAraAudio(double strength, int steps, int seedLeft,
     batchController = controller;
     batchSettings = { strength, cfg, apg, steps, seedLeft, seedRight,
                       centerSource, dualMode, prompt, negativePrompt,
-                      weightsDirectory.getFullPathName() };
+                      weightsDirectory.getFullPathName(), savedChunkCount };
     setGenerationOptions(strength, steps, prompt);
     setModeOptions(dualMode, dualMode ? centerSource : savedCenterSource, seedLeft, seedRight);
     setGuidanceOptions(cfg, apg, negativePrompt);
     progressPercent = 0;
     renderStartedMilliseconds = requestedAt;
-    completedRenderSeconds = -1.0;
     renderTimingDetails.clear();
     return startNextRender();
 }
@@ -379,37 +376,38 @@ bool Processor::startNextRender()
     if (batchIndex >= batchTargets.size())
         return false;
     const auto& target = batchTargets[batchIndex];
-    auto* region = batchController != nullptr
-        ? nst::ara::findQueuedRegion<juce::ARAPlaybackRegion>(
-            batchController->getDocument()->getAudioSources(),
-            target.sourceId.toStdString(), target.modificationId.toStdString())
-        : nullptr;
-    if (region != nullptr && renderRegion(region, target.start, target.end, batchSettings))
+    auto* source = batchController != nullptr ? findAudioSource(*batchController, target.sourceId) : nullptr;
+    if (source == nullptr || source->getSampleCount() != target.sourceLength)
+        status = "Queued audio source changed or is no longer available";
+    else if (renderSource(*source, target.range, batchSettings))
         return true;
-    if (region == nullptr)
-        status = "Queued audio item is no longer present in the ARA document";
     markRenderFailure({});
     clearRenderBatch(batchIndex > 0);
     return false;
 }
 
-bool Processor::renderRegion(juce::ARAPlaybackRegion* region,
-                                     juce::int64 requestedStart, juce::int64 requestedEnd,
-                                     const RenderSettings& settings)
+bool Processor::renderSource(juce::ARAAudioSource& source, juce::Range<juce::int64> range,
+                             const RenderSettings& settings)
 {
-    auto* source = region->getAudioModification()->getAudioSource();
-    if (source == nullptr || ! source->isSampleAccessEnabled())
+    if (!source.isSampleAccessEnabled())
     {
-        status = "ARA did not grant access to this item's audio";
+        status = "ARA did not grant access to the source audio";
         return false;
     }
-    const auto sourceStart = juce::jmax<juce::int64>(0, requestedStart);
-    const auto sourceEnd = juce::jmin<juce::int64>(source->getSampleCount(), requestedEnd);
-    if (sourceEnd <= sourceStart || source->getSampleRate() <= 0.0)
+    const auto sourceEnd = range.getEnd();
+    const auto sourceRate = source.getSampleRate();
+    if (range.getLength() <= 1 || !std::isfinite(sourceRate) || sourceRate <= 0.0)
     {
-        status = "The ARA region is empty or invalid";
+        status = "The ARA source is empty or invalid";
         return false;
     }
+    const auto renderedLength = static_cast<double>(range.getLength()) * nst::native::modelSampleRate / sourceRate;
+    if (range.getLength() > std::numeric_limits<int>::max() || renderedLength > nst::ara::maxArchivedSamples)
+    {
+        status = "The audio range is too long to render and store";
+        return false;
+    }
+
     const auto strength = settings.strength;
     const auto steps = settings.steps;
     const auto seedLeft = settings.seedLeft;
@@ -441,7 +439,7 @@ bool Processor::renderRegion(juce::ARAPlaybackRegion* region,
         return false;
     }
     const auto options = juce::AudioFormatWriterOptions{}
-        .withSampleRate(source->getSampleRate())
+        .withSampleRate(sourceRate)
         .withChannelLayout(juce::AudioChannelSet::mono())
         .withBitsPerSample(24);
     auto writer = wav.createWriterFor(stream, options);
@@ -451,9 +449,9 @@ bool Processor::renderRegion(juce::ARAPlaybackRegion* region,
         return false;
     }
 
-    juce::ARAAudioSourceReader reader(source);
+    juce::ARAAudioSourceReader reader(&source);
     juce::AudioBuffer<float> sourceBlock(2, 4096), monoBlock(1, 4096);
-    for (auto pos = sourceStart; pos < sourceEnd; pos += 4096)
+    for (auto pos = range.getStart(); pos < sourceEnd; pos += 4096)
     {
         const auto count = static_cast<int>(juce::jmin<juce::int64>(4096, sourceEnd - pos));
         if (! reader.read(&sourceBlock, 0, count, pos, true, true))
@@ -462,7 +460,7 @@ bool Processor::renderRegion(juce::ARAPlaybackRegion* region,
             return false;
         }
         const auto* left = sourceBlock.getReadPointer(0);
-        const auto* right = source->getChannelCount() > 1
+        const auto* right = source.getChannelCount() > 1
             ? sourceBlock.getReadPointer(1) : left;
         auto* mono = monoBlock.getWritePointer(0);
         for (int i = 0; i < count; ++i)
@@ -484,6 +482,7 @@ bool Processor::renderRegion(juce::ARAPlaybackRegion* region,
     request.weights = juce::File(settings.weightsDirectory);
     request.strength = static_cast<float>(strength);
     request.steps = steps;
+    request.chunkCount = settings.chunkCount;
     request.seedLeft = seedLeft;
     request.seedRight = seedRight;
     request.dual = dualMode;
@@ -501,12 +500,7 @@ bool Processor::renderRegion(juce::ARAPlaybackRegion* region,
     const auto documentState = batchController->getStateToken();
     pendingDocumentState = documentState;
     pendingDocumentRevision = documentState->load(std::memory_order_acquire);
-    pendingSourceId = juce::String::fromUTF8(source->getPersistentID().c_str());
-    pendingModificationId = juce::String::fromUTF8(
-        region->getAudioModification()->getPersistentID().c_str());
-    pendingStart = sourceStart;
-    pendingEnd = sourceEnd;
-    pendingRate = source->getSampleRate();
+    pendingRate = sourceRate;
     pendingDualMode = dualMode;
     rendering = true;
     renderFailed = false;
@@ -604,6 +598,26 @@ void Processor::setGuidanceOptions(double cfg, double apg, const juce::String& n
     notifySettingsChanged();
 }
 
+void Processor::setRenderFullSource(bool fullSource)
+{
+    const juce::ScopedLock lock(stateLock);
+    if (savedRenderFullSource == fullSource)
+        return;
+
+    savedRenderFullSource = fullSource;
+    notifySettingsChanged();
+}
+
+void Processor::setChunkCount(int count)
+{
+    const juce::ScopedLock lock(stateLock);
+    if (!nst::isChunkCount(count) || count == savedChunkCount)
+        return;
+
+    savedChunkCount = count;
+    notifySettingsChanged();
+}
+
 void Processor::setWeightsDirectory(const juce::String& path)
 {
     const juce::ScopedLock lock(stateLock);
@@ -663,6 +677,20 @@ void Processor::clearRenderBatch(bool notifyHost)
         controller->notifyRenderResultsChanged();
 }
 
+std::optional<double> Processor::getRenderElapsedSeconds() const
+{
+    if (!renderStartedMilliseconds)
+        return lastRenderSeconds;
+
+    return (juce::Time::getMillisecondCounterHiRes() - *renderStartedMilliseconds) / 1000.0;
+}
+
+void Processor::stopRenderTimer()
+{
+    lastRenderSeconds = getRenderElapsedSeconds();
+    renderStartedMilliseconds.reset();
+}
+
 void Processor::timerCallback()
 {
     if (! renderJob)
@@ -689,6 +717,7 @@ void Processor::timerCallback()
         cancelRequested = false;
         cleanupPendingFiles();
         progressPercent = 0;
+        stopRenderTimer();
         status = "Render stopped";
         return;
     }
@@ -706,14 +735,14 @@ void Processor::timerCallback()
         startNextRender();
         return;
     }
-    clearRenderBatch(true);
+    stopRenderTimer();
     status.clear();
-    completedRenderSeconds = (juce::Time::getMillisecondCounterHiRes()
-        - renderStartedMilliseconds) / 1000.0;
+    clearRenderBatch(true);
 }
 
 void Processor::markRenderFailure(const juce::String& workerLog)
 {
+    stopRenderTimer();
     renderFailed = true;
     rendering = false;
     status = "Item " + juce::String(static_cast<int>(batchIndex + 1)) + "/"
@@ -741,8 +770,6 @@ void Processor::cleanupPendingFiles()
     pendingOutput = juce::File();
     pendingLog = juce::File();
     pendingDocumentState.reset();
-    pendingSourceId.clear();
-    pendingModificationId.clear();
 }
 
 bool Processor::finishRender(int exitCode, const juce::String& workerLog)
@@ -782,34 +809,45 @@ bool Processor::finishRender(int exitCode, const juce::String& workerLog)
         return false;
     }
 
-    auto take = std::make_shared<nst::ara::RenderedTake>();
-    take->sourceId = pendingSourceId;
-    take->modificationId = pendingModificationId;
-    take->sourceStart = pendingStart;
-    take->sourceEnd = pendingEnd;
-    take->sourceRate = pendingRate;
-    take->renderedRate = reader->sampleRate;
-    take->dualMode = pendingDualMode;
-    if (pendingDualMode)
-        take->left.assign(audio.getReadPointer(0),
-                          audio.getReadPointer(0) + audio.getNumSamples());
-    take->right.assign(audio.getReadPointer(1), audio.getReadPointer(1) + audio.getNumSamples());
-    if (batchController != nullptr)
-        for (auto* source : batchController->getDocument()->getAudioSources())
-            if (juce::String::fromUTF8(source->getPersistentID().c_str()) == pendingSourceId
-                && source->getSampleCount() >= pendingEnd
-                && std::abs(source->getSampleRate() - pendingRate) < 1.0e-6)
-                for (auto* modification : source->getAudioModifications())
-                    if (juce::String::fromUTF8(modification->getPersistentID().c_str())
-                        == pendingModificationId)
-                    {
-                        take->source = source;
-                        take->modification = modification;
-                        applyCenterOptions(*batchController, false);
-                        batchController->publish(std::move(take), false);
-                        return true;
-                    }
-    status = "Source item changed during render; render it again";
+    const auto& target = batchTargets[batchIndex];
+    auto* source = batchController != nullptr ? findAudioSource(*batchController, target.sourceId) : nullptr;
+    if (source != nullptr && source->getSampleCount() == target.sourceLength
+        && juce::approximatelyEqual(source->getSampleRate(), pendingRate))
+    {
+        auto generated = std::make_shared<nst::ara::GeneratedAudio>();
+        if (pendingDualMode)
+            generated->left.assign(audio.getReadPointer(0), audio.getReadPointer(0) + audio.getNumSamples());
+        generated->right.assign(audio.getReadPointer(1), audio.getReadPointer(1) + audio.getNumSamples());
+
+        std::vector<std::shared_ptr<const nst::ara::RenderedTake>> takes;
+        for (auto* modification : source->getAudioModifications())
+        {
+            const auto& id = modification->getPersistentID();
+            if (std::find(target.modificationIds.begin(), target.modificationIds.end(), id)
+                == target.modificationIds.end())
+                continue;
+
+            auto take = std::make_shared<nst::ara::RenderedTake>();
+            take->source = source;
+            take->modification = modification;
+            take->sourceId = juce::String::fromUTF8(target.sourceId.c_str());
+            take->modificationId = juce::String::fromUTF8(id.c_str());
+            take->sourceStart = target.range.getStart();
+            take->sourceEnd = target.range.getEnd();
+            take->sourceRate = pendingRate;
+            take->renderedRate = reader->sampleRate;
+            take->dualMode = pendingDualMode;
+            take->audio = generated;
+            takes.push_back(std::move(take));
+        }
+        if (!takes.empty())
+        {
+            applyCenterOptions(*batchController, false);
+            batchController->publish(std::move(takes));
+            return true;
+        }
+    }
+    status = "Audio source or item changed during render; render it again";
     return false;
 }
 
