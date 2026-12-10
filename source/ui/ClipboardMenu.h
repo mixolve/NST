@@ -1,50 +1,20 @@
 #pragma once
 
-#include <JuceHeader.h>
-#include <optional>
+#include "ui/Buttons.h"
 
-#include "ui/DisclosureAnimation.h"
-#include "ui/HoverAnimation.h"
-
-class ClipboardMenu final : public juce::Component
+class ClipboardMenu final : public juce::Component, private juce::Timer
 {
 public:
-    enum class Action { copy, paste };
-    using Completion = std::function<void(std::optional<Action>)>;
-
-    ClipboardMenu(juce::Point<int> anchor, bool canCopy, bool canPaste, Completion);
-
+    ClipboardMenu();
+    void setEditor(juce::TextEditor*);
+    std::function<void(const juce::String&)> onPasteWithoutEditor;
     void resized() override;
-    void mouseDown(const juce::MouseEvent&) override;
-    void inputAttemptWhenModal() override { close(); }
+    void paint(juce::Graphics&) override;
+    std::function<bool(const juce::String&)> acceptsClipboardText;
 
 private:
-    class Panel final : public juce::Component
-    {
-        void paint(juce::Graphics&) override;
-    };
-
-    class ActionButton final : public juce::TextButton
-    {
-    public:
-        ActionButton(const char* label, bool enabled);
-
-    private:
-        void paintButton(juce::Graphics&, bool over, bool down) override;
-        HoverAnimation hover { *this };
-    };
-
-    void close(std::optional<Action> action = {});
-    void completeClose();
-
-    const juce::Point<int> anchor;
-    Completion onComplete;
-    Panel panel;
-    juce::Component content;
-    juce::Viewport viewport;
-    ActionButton copyButton, pasteButton;
-    DisclosureAnimation reveal;
-    std::optional<Action> selectedAction;
-    bool opened = false;
-    bool closing = false;
+    void timerCallback() override;
+    bool canPaste(const juce::String&) const;
+    juce::Component::SafePointer<juce::TextEditor> editor;
+    nst::ui::InlineActionButton copyButton { "CP" }, pasteButton { "PST" };
 };

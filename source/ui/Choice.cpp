@@ -36,21 +36,19 @@ void ChoiceControl::paint(juce::Graphics& g)
     const auto enabled = isEnabled();
     const auto pointer = getLocalPoint(nullptr, juce::Desktop::getMousePosition());
     const auto over = enabled && isMouseHovering(*this);
-    const auto hovered = hover.amount(over && caption.contains(pointer)) > 0.5f;
+    const auto hovered = hover.isReady(over && caption.contains(pointer));
     const auto preview = drag.previewIndex();
-    const auto clickPreview = items.size() == 2 ? pendingIndex : -1;
-    const auto selected = preview >= 0 ? preview : clickPreview >= 0 ? clickPreview : getSelectedIndex();
-    const auto moving = drag.isDragging();
-    const auto showValue = hovered || drag.keepsValueVisible();
-    const auto pressed = pendingIndex >= 0 && !moving;
-    const auto marker = tileMarkerBounds(rail, double(selected) / (items.size() - 1));
+    const auto selected = preview >= 0 ? preview : getSelectedIndex();
+    const auto showValue = hovered || pendingIndex >= 0 || drag.keepsValueVisible();
+    const auto markerPosition = double(selected) / (items.size() - 1);
+    const auto marker = tileMarkerBounds(rail, markerPosition);
 
     paintTileFrame(g, bounds);
-    paintTileRail(g, rail, marker, enabled, pressed || moving, over && marker.contains(pointer));
-    g.setColour(tileCaptionFill(enabled, pressed, showValue));
+    paintTileRail(g, rail, marker, enabled);
+    g.setColour(tileCaptionFill(enabled, false, showValue));
     g.fillRect(caption);
-    g.setColour(tileCaptionInk(enabled, pressed, showValue));
-    if (drawTileCaption(g, showValue || pressed ? items[selected] : title, caption))
+    g.setColour(tileCaptionInk(enabled, false, showValue));
+    if (drawTileCaption(g, showValue ? items[selected] : title, caption))
         scheduleMarqueeRepaint(*this, marqueePending);
 }
 
@@ -60,7 +58,7 @@ void ChoiceControl::mouseDown(const juce::MouseEvent& event)
 
     const auto bounds = getLocalBounds();
     const auto point = event.getPosition();
-    if (!tileCaptionBounds(bounds, true).contains(point) && !tileRailBounds(bounds).contains(point)) return;
+    if (!tileCaptionBounds(bounds, true).contains(point)) return;
 
     const auto direction = event.mods.isShiftDown() ? -1 : 1;
     pendingIndex = (getSelectedIndex() + direction + items.size()) % items.size();

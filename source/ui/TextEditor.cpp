@@ -1,6 +1,8 @@
 #include "ui/TextEditor.h"
 #include "ui/Style.h"
 #include "ui/ClipboardMenu.h"
+#include "ui/NumberControl.h"
+#include <cmath>
 
 namespace
 {
@@ -12,6 +14,7 @@ public: juce::String filterNewText(juce::TextEditor&, const juce::String& text) 
 
 CopyPasteTextEditor::CopyPasteTextEditor()
 {
+    setPopupMenuEnabled(false);
     setInputFilter(new UppercaseEditorInputFilter(), true);
     setLookAndFeel(&editorLookAndFeel);
     setMouseCursor(juce::MouseCursor::NormalCursor);
@@ -34,13 +37,57 @@ void CopyPasteTextEditor::useTileStyle()
     setColour(juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
 }
 
-void CopyPasteTextEditor::beginLocalEdit(std::function<void()> onOutsideClickIn)
+void CopyPasteTextEditor::beginLocalEdit(std::function<void()> onOutsideClickIn, ClipboardMenu* footer)
 {
     endLocalEdit();
     auto* scope = findParentComponentOfClass<juce::AudioProcessorEditor>();
     editScope = scope != nullptr ? static_cast<juce::Component*>(scope) : getTopLevelComponent();
     onOutsideClick = std::move(onOutsideClickIn);
     editScope->addMouseListener(&outsideClicks, true);
+
+    clipboardControls = footer;
+    if (footer != nullptr)
+        footer->setEditor(this);
+}
+
+bool CopyPasteTextEditor::hideOwnedClipboard()
+{
+    if (ownedClipboard == nullptr)
+        return false;
+
+    clipboardControls = nullptr;
+    ownedClipboard.reset();
+    if (onClipboardVisibilityChanged)
+        onClipboardVisibilityChanged();
+    return true;
+}
+
+void CopyPasteTextEditor::toggleOwnedClipboard()
+{
+    if (hideOwnedClipboard() || clipboardControls != nullptr)
+        return;
+
+    auto* footerOwner = static_cast<juce::Component*>(findParentComponentOfClass<nst::ui::ParameterControl>());
+    if (footerOwner == nullptr)
+        footerOwner = getParentComponent();
+    if (footerOwner != nullptr)
+    {
+        ownedClipboard = std::make_unique<ClipboardMenu>();
+        ownedClipboard->acceptsClipboardText = [](const juce::String& text)
+        {
+            const auto normalized = text.trim().replaceCharacter(',', '.');
+            auto cursor = normalized.getCharPointer();
+            const auto first = cursor;
+            const auto value = juce::CharacterFunctions::readDoubleValue(cursor);
+            return cursor != first && cursor.isEmpty() && std::isfinite(value);
+        };
+        clipboardControls = ownedClipboard.get();
+        clipboardControls->setEditor(this);
+        clipboardControls->setBounds(nst::ui::tileBottomActionBounds(footerOwner->getLocalBounds()));
+        footerOwner->addAndMakeVisible(*clipboardControls);
+        if (onClipboardVisibilityChanged)
+            onClipboardVisibilityChanged();
+    }
 }
 
 void CopyPasteTextEditor::endLocalEdit()
@@ -48,13 +95,16 @@ void CopyPasteTextEditor::endLocalEdit()
     if (editScope != nullptr) editScope->removeMouseListener(&outsideClicks);
     editScope = nullptr;
     onOutsideClick = nullptr;
-    closeContextMenu();
+    if (clipboardControls != nullptr)
+        clipboardControls->setEditor(nullptr);
+    clipboardControls = nullptr;
+    ownedClipboard.reset();
 }
 
 void CopyPasteTextEditor::OutsideClickListener::mouseDown(const juce::MouseEvent& event)
 {
     auto* target = event.originalComponent;
-    const auto* menu = owner.contextMenu.get();
+    const auto* menu = owner.clipboardControls;
     if (target == nullptr || target == &owner || owner.isParentOf(target)
         || (menu != nullptr && (target == menu || menu->isParentOf(target)))
         || owner.keepsEditOnClick(event))
@@ -65,17 +115,16 @@ void CopyPasteTextEditor::OutsideClickListener::mouseDown(const juce::MouseEvent
     if (dismiss) dismiss();
 }
 
-bool CopyPasteTextEditor::closeContextMenu()
-{
-    if (contextMenu == nullptr) return false;
-
-    contextMenu.reset();
-    return true;
-}
-
 bool CopyPasteTextEditor::keyPressed(const juce::KeyPress& key)
 {
-    if (key == juce::KeyPress::escapeKey && closeContextMenu()) return true;
+    if (key.isKeyCode(juce::KeyPress::escapeKey) && hideOwnedClipboard())
+        return true;
+    if (isMultiLine() && !isReadOnly() && key.isKeyCode(juce::KeyPress::returnKey)
+        && key.getModifiers().isShiftDown())
+    {
+        insertTextAtCaret("\n");
+        return true;
+    }
     return juce::TextEditor::keyPressed(key);
 }
 
@@ -123,58 +172,14 @@ void CopyPasteTextEditor::EditorLookAndFeel::drawTextEditorOutline(juce::Graphic
 
 void CopyPasteTextEditor::mouseDown(const juce::MouseEvent& event)
 {
-    if(event.mods.isCtrlDown() && !event.mods.isRightButtonDown()) return;
-    if (!isPopupMenuEnabled() || !event.mods.isPopupMenu() || getParentComponent() == nullptr)
+    if (event.mods.isPopupMenu())
     {
-        juce::TextEditor::mouseDown(event);
+        toggleOwnedClipboard();
         return;
     }
-    auto* scope = editScope.getComponent();
-    if (scope == nullptr)
-        scope = findParentComponentOfClass<juce::AudioProcessorEditor>();
-    if (scope == nullptr)
-        scope = getTopLevelComponent();
-
-    closeContextMenu();
-    const auto selection = getHighlightedRegion();
-    const auto anchor = scope->getLocalPoint(this, event.getPosition());
-    auto popup = std::make_unique<ClipboardMenu>(anchor, !selection.isEmpty(), !isReadOnly(),
-        [editor = juce::Component::SafePointer<CopyPasteTextEditor>(this), selection]
-        (std::optional<ClipboardMenu::Action> action)
-        {
-            if (editor == nullptr)
-                return;
-
-            // Pasting can change the editor. Dismiss the menu before running the action.
-            editor->closeContextMenu();
-            if (action)
-            {
-                editor->setHighlightedRegion(selection);
-                editor->performPopupMenuAction(*action == ClipboardMenu::Action::paste
-                    ? juce::StandardApplicationCommandIDs::paste
-                    : juce::StandardApplicationCommandIDs::copy);
-            }
-            if (editor != nullptr && editor->isShowing())
-                editor->grabKeyboardFocus();
-        });
-    popup->setName("text-edit-context-menu");
-    scope->addAndMakeVisible(*popup);
-    popup->setBounds(scope->getLocalBounds());
-    popup->toFront(false);
-    contextMenu = std::move(popup);
-    if (isCurrentlyModal())
-        contextMenu->enterModalState(false, nullptr, false);
+    if (!event.mods.isCtrlDown())
+    {
+        hideOwnedClipboard();
+        juce::TextEditor::mouseDown(event);
+    }
 }
-
-void CopyPasteTextEditor::addPopupMenuItems(juce::PopupMenu& menu, const juce::MouseEvent*)
-{
-    menu.addItem(juce::StandardApplicationCommandIDs::copy, "COPY", !getHighlightedRegion().isEmpty());
-    menu.addItem(juce::StandardApplicationCommandIDs::paste, "PASTE", !isReadOnly());
-}
-
-void CopyPasteTextEditor::performPopupMenuAction(int id)
-{
-    if (id == juce::StandardApplicationCommandIDs::copy) copyToClipboard();
-    else if (id == juce::StandardApplicationCommandIDs::paste) pasteFromClipboard();
-}
-

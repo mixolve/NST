@@ -49,15 +49,16 @@ void paintTileFrame(juce::Graphics& g, juce::Rectangle<int> bounds)
 }
 
 void paintTileRail(juce::Graphics& g, juce::Rectangle<int> rail, juce::Rectangle<int> marker,
-                   bool enabled, bool interacting, bool hovered)
+                   bool enabled)
 {
     g.setColour(light);
     g.fillRect(rail.withY(rail.getCentreY()).withHeight(lineWidth));
-    g.setColour(!enabled ? disabled : interacting ? white : hovered ? panelBackground : light);
+    g.setColour(enabled ? light : disabled);
     g.fillRect(marker);
 }
 
-bool drawTileCaption(juce::Graphics& g, const juce::String& source, juce::Rectangle<int> bounds)
+bool drawTileCaption(juce::Graphics& g, const juce::String& source,
+                     juce::Rectangle<int> bounds, bool preferTwoLines)
 {
     if (bounds.isEmpty()) return false;
 
@@ -70,7 +71,8 @@ bool drawTileCaption(juce::Graphics& g, const juce::String& source, juce::Rectan
     {
         const auto compound = text.containsChar('-') && juce::CharacterFunctions::isLetter(text[0]);
         const auto words = juce::StringArray::fromTokens(compound ? text.replaceCharacter('-', ' ') : text, " ", "");
-        if (words.size() > 1 && (compound || getTextPixelWidth(type, text) > bounds.getWidth()))
+        if (words.size() > 1 && (preferTwoLines || compound
+            || getTextPixelWidth(type, text) > bounds.getWidth()))
         {
             auto bestWidth = std::numeric_limits<int>::max();
             for (int split = 1; split < words.size(); ++split)
@@ -84,6 +86,13 @@ bool drawTileCaption(juce::Graphics& g, const juce::String& source, juce::Rectan
                     text = left + "\n" + right;
                 }
             }
+        }
+        else if (preferTwoLines && words.size() == 1
+            && getTextPixelWidth(type, text) > bounds.getWidth())
+        {
+            // Divide long unspaced values into two preview lines.
+            const auto split = text.length() / 2;
+            text = text.substring(0, split) + "\n" + text.substring(split);
         }
     }
 
@@ -127,6 +136,13 @@ void paintInlineAction(juce::Graphics& g, juce::Rectangle<int> bounds,
     g.setColour(highlighted ? panelBackground : tileCaptionFill(enabled, active, false));
     g.fillRect(bounds);
     g.setColour(highlighted ? white : background);
+    drawInlineActionText(g, bounds, text);
+}
+
+void drawInlineActionText(juce::Graphics& g, juce::Rectangle<int> bounds, const juce::String& text)
+{
+    if (bounds.getWidth() <= 2 || bounds.getHeight() <= 2)
+        return;
 
     const auto zone = bounds.reduced(1).toFloat();
     const auto typeface = font();

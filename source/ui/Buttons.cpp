@@ -14,7 +14,7 @@ void InlineActionButton::paintButton(juce::Graphics& g, bool highlighted, bool d
 {
     const auto selected = getToggleState();
     const auto showSelection = keepSelectionVisible && selected;
-    const auto inverted = hover.amount(isEnabled() && highlighted && !down && !showSelection) > 0.5f;
+    const auto inverted = hover.isReady(isEnabled() && highlighted && !down && !showSelection);
     paintInlineAction(g, getLocalBounds(), getButtonText(), isEnabled() || showSelection,
                       down || selected, inverted && !showSelection);
 }
@@ -37,6 +37,11 @@ void RailButton::setBottomControl(juce::Component& control)
     resized();
 }
 
+bool RailButton::hitTest(int x, int y)
+{
+    return !tileRailBounds(getLocalBounds()).contains(x, y) && juce::TextButton::hitTest(x, y);
+}
+
 void RailButton::resized()
 {
     if (bottomControl != nullptr)
@@ -50,13 +55,12 @@ void RailButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
     const auto bounds = getLocalBounds();
     const auto rail = tileRailBounds(bounds);
     const auto caption = tileCaptionBounds(bounds, true, hasBottomStrip);
-    const auto marker = tileMarkerBounds(rail, getToggleState() != pressed ? 1.0 : 0.0);
+    const auto marker = tileMarkerBounds(rail, getToggleState() ? 1.0 : 0.0);
     const auto pointer = getLocalPoint(nullptr, juce::Desktop::getMousePosition());
-    const auto hovered = hover.amount(enabled && highlighted && caption.contains(pointer)) > 0.5f;
-    const auto markerHovered = enabled && highlighted && marker.contains(pointer);
+    const auto hovered = hover.isReady(enabled && highlighted && caption.contains(pointer));
 
     paintTileFrame(g, bounds);
-    paintTileRail(g, rail, marker, enabled, pressed, markerHovered);
+    paintTileRail(g, rail, marker, enabled);
     g.setColour(tileCaptionFill(enabled, pressed, hovered));
     g.fillRect(caption);
     g.setColour(tileCaptionInk(enabled, pressed, hovered));

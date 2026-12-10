@@ -118,6 +118,14 @@ Editor::Editor(Processor& p)
     aboutButton.onClick = [this] { showAboutPage(); };
     aboutButton.setBottomControl(chunkSplit);
     chunkSplit.setChunkCount(nstProcessor.getSavedChunkCount());
+    chunkSplit.help.setToggleState(nstProcessor.getControlHelpEnabled(), juce::dontSendNotification);
+    controlHelp.setEnabled(nstProcessor.getControlHelpEnabled());
+    chunkSplit.help.onClick = [this]
+    {
+        const auto enabled = chunkSplit.help.getToggleState();
+        nstProcessor.setControlHelpEnabled(enabled);
+        controlHelp.setEnabled(enabled);
+    };
     chunkSplit.onChange = [this] (int count) { nstProcessor.setChunkCount(count); };
     saveResult.setBottomControl(dragResult);
     dragResult.onBeginDrag = [this] { dragResults(); };
@@ -387,14 +395,14 @@ void Editor::describeControls()
     ControlHelp::describe(loadWeights.secondary, "DOWNLOAD. OPENS THE REQUIRED MODEL FILES ON HUGGING FACE.");
     ControlHelp::describe(modeChoice, "MODE. CLICK TO SWITCH BETWEEN SOURCE L + R AND CENTER + L/R.");
     ControlHelp::describe(centerSource, "CENTER SOURCE. SELECTS LEFT, RIGHT, MID OR SIDE AS THE CENTER SIGNAL. CLICK OR DRAG TO CHANGE IT.");
-    ControlHelp::describe(centerGainControl, "CENTER GAIN. ADJUSTS THE CENTER LEVEL FROM -64 TO +64 DB. DRAG OR CLICK TO EDIT.");
+    ControlHelp::describe(centerGainControl, "CENTER GAIN. ADJUSTS THE CENTER LEVEL FROM -64 TO +64 DB. DRAG OR CLICK TO EDIT. SCROLL TO ADJUST. SHIFT+SCROLL IS FINER. CLICK R TO RESET.");
     ControlHelp::describe(muteCenter, "MUTE. SILENCES THE CENTER SIGNAL. CLICK AGAIN TO RESTORE IT.");
     ControlHelp::describe(soloCenter, "CENTER SOLO. LISTENS TO THE CENTER SIGNAL ON ITS OWN.");
     ControlHelp::describe(aboutButton, "ABOUT. OPENS PLUGIN INFORMATION AND THIRD-PARTY LICENCES.");
-    ControlHelp::describe(strengthControl, "STRENGTH. CONTROLS HOW MUCH SA3 ALTERS THE SOURCE. DRAG OR CLICK TO EDIT.");
-    ControlHelp::describe(stepsControl, "STEPS. SETS THE NUMBER OF GENERATION STEPS. DRAG OR CLICK TO EDIT.");
-    ControlHelp::describe(cfgControl, "CFG. ADJUSTS HOW STRONGLY GENERATION FOLLOWS THE PROMPT. 1 DISABLES GUIDANCE.");
-    ControlHelp::describe(apgControl, "APG. SETS ADAPTIVE PROJECTED GUIDANCE. APG IS APPLIED WHEN CFG IS ABOVE 1.");
+    ControlHelp::describe(strengthControl, "STRENGTH. CONTROLS HOW MUCH SA3 ALTERS THE SOURCE. SCROLL TO ADJUST. SHIFT+SCROLL IS FINER. CLICK R TO RESET.");
+    ControlHelp::describe(stepsControl, "STEPS. SETS THE NUMBER OF GENERATION STEPS. CLICK R TO RESET.");
+    ControlHelp::describe(cfgControl, "CFG. ADJUSTS HOW STRONGLY GENERATION FOLLOWS THE PROMPT. 1 DISABLES GUIDANCE. SCROLL TO ADJUST. SHIFT+SCROLL IS FINER. CLICK R TO RESET.");
+    ControlHelp::describe(apgControl, "APG. SETS ADAPTIVE PROJECTED GUIDANCE. APG IS APPLIED WHEN CFG IS ABOVE 1. SCROLL TO ADJUST. SHIFT+SCROLL IS FINER. CLICK R TO RESET.");
     ControlHelp::describe(seedLeftControl, "SEED L. SETS THE RANDOM SEED FOR THE GENERATED LEFT CHANNEL. AVAILABLE IN CENTER + L/R.");
     ControlHelp::describe(seedRightControl, "SEED R. SETS THE RANDOM SEED FOR THE GENERATED RIGHT CHANNEL.");
     ControlHelp::describe(start.primary, "START. RENDERS THE AVAILABLE ARA AUDIO IN THE SELECTED SCOPE.");
@@ -402,8 +410,8 @@ void Editor::describeControls()
     ControlHelp::describe(renderProgress, "PROGRESS. THE TOP NUMBER SHOWS 00-99. THE LOWER LINE SHOWS THE CURRENT ITEM AND TOTAL.");
     ControlHelp::describe(saveResult, "SAVE. EXPORTS THE PROCESSED AUDIO AS WAV.");
     ControlHelp::describe(dragResult, "DRAG. DRAG THE PROCESSED WAV FILES ONTO A TRACK OR INTO A FOLDER.");
-    ControlHelp::describe(prompt, "PROMPT. DESCRIBES THE SOUND TO GENERATE. CLICK TO EDIT. HOLD TO RESET.");
-    ControlHelp::describe(negativePrompt, "PROMPT NEGATIVE. DESCRIBES SOUNDS TO AVOID. REQUIRES GUIDANCE.");
+    ControlHelp::describe(prompt, "PROMPT. DESCRIBES THE SOUND TO GENERATE. SHIFT+ENTER ADDS A LINE. ENTER SAVES. HOLD TO RESET.");
+    ControlHelp::describe(negativePrompt, "PROMPT NEGATIVE. DESCRIBES SOUNDS TO AVOID. SHIFT+ENTER ADDS A LINE. ENTER SAVES. REQUIRES GUIDANCE.");
 }
 
 void Editor::rememberGuidanceOptions()
@@ -466,6 +474,8 @@ void Editor::restoreProcessorState()
     steps.setValue(nstProcessor.getSavedSteps(), juce::dontSendNotification);
     renderProgress.setFullSource(nstProcessor.getSavedRenderFullSource());
     chunkSplit.setChunkCount(nstProcessor.getSavedChunkCount());
+    chunkSplit.help.setToggleState(nstProcessor.getControlHelpEnabled(), juce::dontSendNotification);
+    controlHelp.setEnabled(nstProcessor.getControlHelpEnabled());
     centerGain.setValue(nstProcessor.getSavedCenterGainDb(), juce::dontSendNotification);
     cfg.setValue(nstProcessor.getSavedCfg(), juce::dontSendNotification);
     apg.setValue(nstProcessor.getSavedApg(), juce::dontSendNotification);
@@ -538,7 +548,7 @@ void Editor::timerCallback()
     start.primary.setEnabled(hasAraRegions && !rendering);
     start.secondary.setEnabled(rendering);
     renderProgress.setScopeEnabled(!rendering);
-    chunkSplit.setEnabled(!rendering);
+    chunkSplit.setSplitEnabled(!rendering);
     seedLeftControl.setRandomActionEnabled(!rendering);
     seedRightControl.setRandomActionEnabled(!rendering);
     loadWeights.primary.setEnabled(!rendering);

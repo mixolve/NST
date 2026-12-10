@@ -29,10 +29,7 @@ void RenderProgress::setText(juce::String value)
 
 void RenderProgress::resized()
 {
-    auto strip = tileBottomActionBounds(getLocalBounds());
-    source.setBounds(strip.removeFromLeft(strip.getWidth() / 2));
-    strip.removeFromLeft(lineWidth);
-    item.setBounds(strip);
+    layoutInlineActionPair(tileBottomActionBounds(getLocalBounds()), source, item);
 }
 
 void RenderProgress::setFullSource(bool fullSource)

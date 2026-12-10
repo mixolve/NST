@@ -1,78 +1,76 @@
 #pragma once
 
-#include "ui/DisclosureAnimation.h"
+#include "ui/DragCursor.h"
 
-class HoverAnimation final : private juce::MouseListener
+class HoverAnimation final : private juce::Timer
 {
 public:
-    explicit HoverAnimation(juce::Component& targetComponent)
-        : component(targetComponent), lastPointerPosition(juce::Desktop::getMousePosition())
-    {
-        animation.onUpdate = [&targetComponent] { targetComponent.repaint(); };
-        targetComponent.addMouseListener(this, true);
-    }
+    static constexpr int delayMs = 50;
+    explicit HoverAnimation(juce::Component& component) : owner(component) {}
 
-    ~HoverAnimation() override { component.removeMouseListener(this); }
-
-    void inherit(const bool highlighted)
+    bool isReady(bool hovering)
     {
-        lastPointerPosition = juce::Desktop::getMousePosition();
-        inheritedPosition = lastPointerPosition;
-        inheritedHover = highlighted;
-        animation.snap(highlighted);
-        component.repaint();
-    }
+        if (pointerIsBusy())
+        {
+            // Ignore temporary cursor positions while a drag hides or restores it.
+            if (hovering != requested || isTimerRunning())
+            {
+                requested = ready;
+                waitingForPointer = true;
+                if (getTimerInterval() != pointerPollMs)
+                    startTimer(pointerPollMs);
+            }
+            return ready;
+        }
 
-    float amount(const bool active)
-    {
-        const auto pointerPosition = juce::Desktop::getMousePosition();
-        if (inheritedHover)
+        if (waitingForPointer)
         {
-            if (pointerPosition == inheritedPosition && component.isEnabled()
-                && component.getLocalBounds().contains(component.getLocalPoint(nullptr, pointerPosition)))
-                return 1.0f;
-            inheritedHover = false;
+            stopTimer();
+            waitingForPointer = false;
         }
-        if (! active && animation.targetExpanded() && component.isEnabled()
-            && pointerPosition == lastPointerPosition && coveredByChoicePrompt(pointerPosition))
+
+        if (!hovering)
         {
-            animation.snap(true);
-            return 1.0f;
+            stopTimer();
+            requested = ready = false;
         }
-        if (active != animation.targetExpanded())
+        else if (!requested)
         {
-            // Layout and popup changes under a stationary pointer should not animate like pointer movement.
-            if (pointerPosition == lastPointerPosition) animation.snap(active);
-            else animation.setExpanded(active);
+            requested = true;
+            startTimer(delayMs);
         }
-        lastPointerPosition = pointerPosition;
-        return static_cast<float>(animation.value());
+
+        return ready;
     }
 
 private:
-    bool coveredByChoicePrompt(const juce::Point<int> screenPosition) const
+    static constexpr int pointerPollMs = 10;
+
+    static bool pointerIsBusy()
     {
-        if (! component.getLocalBounds().contains(component.getLocalPoint(nullptr, screenPosition))) return false;
-        auto* top = component.getTopLevelComponent();
-        auto* target = top->getComponentAt(top->getLocalPoint(nullptr, screenPosition));
-        for (; target != nullptr; target = target->getParentComponent())
-            if (static_cast<bool>(target->getProperties().getWithDefault("preserveUnderlyingHover", false)))
-                return true;
-        return false;
+        return DragCursor::isManagingPointer()
+            || juce::Desktop::getInstance().getNumDraggingMouseSources() > 0;
     }
 
-    void mouseMove(const juce::MouseEvent& event) override
+    void timerCallback() override
     {
-        if (animation.targetExpanded())
-            lastPointerPosition = event.source.getScreenPosition().roundToInt();
-    }
-    void mouseDown(const juce::MouseEvent& event) override
-    {
-        lastPointerPosition = event.source.getScreenPosition().roundToInt();
+        if (pointerIsBusy())
+        {
+            waitingForPointer = true;
+            requested = ready;
+            if (getTimerInterval() != pointerPollMs)
+                startTimer(pointerPollMs);
+            return;
+        }
+
+        stopTimer();
+        if (!std::exchange(waitingForPointer, false))
+            ready = true;
+        owner.repaint();
     }
 
-    juce::Component& component;
-    DisclosureAnimation animation { 20.0 };
-    juce::Point<int> lastPointerPosition, inheritedPosition;
-    bool inheritedHover = false;
+    juce::Component& owner;
+    bool requested = false;
+    bool ready = false;
+    bool waitingForPointer = false;
 };

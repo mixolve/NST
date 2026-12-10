@@ -6,12 +6,6 @@
 class RangeIndicator
 {
 public:
-    static constexpr double stepsForFullRange = 20.0;
-    static double move(double position, double steps, const juce::ModifierKeys& mods)
-    {
-        const auto step = (mods.isShiftDown() ? 0.1 : 1.0) / stepsForFullRange;
-        return juce::jlimit(0.0, 1.0, position + steps * step);
-    }
     static double rangePosition(juce::Slider& slider)
     {
         const auto range = slider.getNormalisableRange();
@@ -44,19 +38,29 @@ public:
     }
 
 
-    static void applyWheel(juce::Slider& slider, const juce::MouseEvent& event,
-                           const juce::MouseWheelDetails& wheel, double& remainder, double& lastValue)
+    static double wheelIncrement(juce::Rectangle<int> bounds, juce::ModifierKeys mods,
+                                 const juce::MouseWheelDetails& wheel)
     {
-        auto delta = std::abs(wheel.deltaY) >= std::abs(wheel.deltaX) ? wheel.deltaY : -wheel.deltaX;
-        if (wheel.isInertial || std::abs(delta) < 1.0e-6f || slider.getMaximum() <= slider.getMinimum()) return;
-        if (wheel.isReversed) delta = -delta;
-        if (!juce::approximatelyEqual(lastValue, slider.getValue())) remainder = 0.0;
-        const auto movement = wheel.isSmooth ? double(delta) : (delta > 0.0f ? 1.0 : -1.0);
-        const auto desired = move(rangePosition(slider) + remainder, movement, event.mods);
-        slider.setValue(valueAt(slider, desired), juce::sendNotificationSync);
-        // Accumulate changes smaller than a legal step for discrete parameters.
-        remainder = desired - rangePosition(slider);
-        lastValue = slider.getValue();
+        if (mods.isCtrlDown() || mods.isAltDown() || mods.isCommandDown() || mods.isAnyMouseButtonDown())
+            return 0.0;
+
+        const auto delta = std::abs(wheel.deltaX) > std::abs(wheel.deltaY) ? wheel.deltaX : wheel.deltaY;
+        const auto rail = nst::ui::tileRailBounds(bounds);
+        const auto travel = juce::jmax(1, rail.getWidth() - rail.getHeight());
+        return static_cast<double>(delta) * nst::ui::tileSize * (mods.isShiftDown() ? 0.1 : 1.0)
+            / (16.0 * travel);
+    }
+
+    static double wrapChoicePosition(double position, int choices)
+    {
+        const auto period = double(choices) / (choices - 1);
+        const auto wrapped = std::fmod(position, period);
+        return wrapped < 0.0 ? wrapped + period : wrapped;
+    }
+
+    static int choiceIndex(double position, int choices)
+    {
+        return juce::roundToInt(position * (choices - 1)) % choices;
     }
 
     bool begin(const juce::MouseEvent& event, juce::Rectangle<int> bounds, juce::Slider& slider,
@@ -65,7 +69,7 @@ public:
         const auto point = event.getPosition();
         const auto rail = nst::ui::tileRailBounds(bounds);
         if (!event.mods.isLeftButtonDown() || event.mods.isPopupMenu()
-            || (!rail.contains(point) && !nst::ui::tileCaptionBounds(bounds, true).contains(point)))
+            || !nst::ui::tileCaptionBounds(bounds, true).contains(point))
             return false;
 
         target = &slider;
@@ -87,9 +91,7 @@ public:
     int previewIndex() const
     {
         if (choiceCount < 2 || !isDragging()) return -1;
-        const auto index = juce::roundToInt(position * (choiceCount - 1));
-        return choiceCount == 2 ? juce::jlimit(0, 1, index)
-                                : (index % choiceCount + choiceCount) % choiceCount;
+        return choiceIndex(position, choiceCount);
     }
 
     void drag(const juce::MouseEvent& event)
@@ -110,11 +112,7 @@ public:
         const auto next = position + (distance - lastDistance) * scale / (4.0 * travel);
         lastDistance = distance;
         if (choiceCount > 2)
-        {
-            const auto period = double(choiceCount) / (choiceCount - 1);
-            position = std::fmod(next, period);
-            if (position < 0.0) position += period;
-        }
+            position = wrapChoicePosition(next, choiceCount);
         else
         {
             position = juce::jlimit(0.0, 1.0, next);
@@ -130,7 +128,7 @@ public:
         if (releasedControl != nullptr && isDragging())
         {
             // Keep the value visible while the cursor returns to its drag origin.
-            constexpr int revealDelayMs = 50;
+            constexpr int revealDelayMs = DragCursor::returnTimeoutMs + HoverAnimation::delayMs + 30;
             revealUntil = juce::Time::getMillisecondCounterHiRes() + revealDelayMs;
             juce::Timer::callAfterDelay(revealDelayMs + 1,
                 [safe = juce::Component::SafePointer<juce::Component>(releasedControl)]

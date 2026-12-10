@@ -14,17 +14,15 @@ void ParameterControl::Caption::paintButton(juce::Graphics& g, bool, bool)
 {
     const auto enabled = isEnabled();
     const auto keepValue = enabled && value.keepsValueVisible();
-    const auto reset = enabled && value.isResetReady();
-    const auto pressed = enabled && value.isPressed() && !keepValue && !reset;
-    const auto hovered = enabled && hover.amount(isMouseHovering(value)
-        && getLocalBounds().contains(getLocalPoint(nullptr, juce::Desktop::getMousePosition()))) > 0.5f;
-    const auto inverted = keepValue || reset || hovered;
-    g.setColour(tileCaptionFill(enabled, pressed, inverted));
+    const auto pressed = enabled && value.isPressed() && !keepValue;
+    const auto hovered = hover.isReady(enabled && isMouseHovering(value)
+        && getLocalBounds().contains(getLocalPoint(nullptr, juce::Desktop::getMousePosition())));
+    const auto inverted = keepValue || pressed || hovered;
+    g.setColour(tileCaptionFill(enabled, false, inverted));
     g.fillRect(getLocalBounds());
-    g.setColour(tileCaptionInk(enabled, pressed, inverted));
+    g.setColour(tileCaptionInk(enabled, false, inverted));
 
-    const auto caption = reset ? juce::String("RESET?")
-        : keepValue || pressed || hovered ? value.getDisplayText() : getButtonText();
+    const auto caption = keepValue || pressed || hovered ? value.getDisplayText() : getButtonText();
     if (drawTileCaption(g, caption, getLocalBounds()))
         scheduleMarqueeRepaint(*this, marqueePending);
 }

@@ -23,6 +23,7 @@ public:
     explicit RailButton(const juce::String& text, Mode mode = Mode::momentary);
     void reserveBottomStrip() { hasBottomStrip = true; repaint(); }
     void setBottomControl(juce::Component&);
+    bool hitTest(int x, int y) override;
     void resized() override;
 
 protected:

@@ -125,6 +125,7 @@ void Processor::getStateInformation(juce::MemoryBlock& result)
     xml.setAttribute("steps", savedSteps);
     xml.setAttribute("chunkCount", savedChunkCount);
     xml.setAttribute("renderFullSource", savedRenderFullSource);
+    xml.setAttribute("controlHelpEnabled", controlHelpEnabled);
     xml.setAttribute("seedRight", savedSeedRight);
     xml.setAttribute("seedLeft", savedSeedLeft);
     xml.setAttribute("dualMode", savedCenterMode);
@@ -155,6 +156,7 @@ void Processor::setStateInformation(const void* data, int bytes)
         const auto chunkCount = xml->getIntAttribute("chunkCount", 1);
         savedChunkCount = nst::isChunkCount(chunkCount) ? chunkCount : 1;
         savedRenderFullSource = xml->getBoolAttribute("renderFullSource", true);
+        controlHelpEnabled = xml->getBoolAttribute("controlHelpEnabled", false);
         savedSeedRight = juce::jlimit(0, nst::maxSeed, xml->getIntAttribute("seedRight", savedSeedRight));
         savedSeedLeft = juce::jlimit(0, nst::maxSeed, xml->getIntAttribute("seedLeft", savedSeedLeft));
         savedCenterMode = xml->getBoolAttribute("dualMode", nst::defaultCenterMode);
@@ -595,6 +597,15 @@ void Processor::setGuidanceOptions(double cfg, double apg, const juce::String& n
     savedCfg = cfg;
     savedApg = apg;
     savedNegativePrompt = negativePrompt;
+    notifySettingsChanged();
+}
+
+void Processor::setControlHelpEnabled(bool enabled)
+{
+    const juce::ScopedLock lock(stateLock);
+    if (controlHelpEnabled == enabled)
+        return;
+    controlHelpEnabled = enabled;
     notifySettingsChanged();
 }
 

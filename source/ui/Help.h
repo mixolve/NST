@@ -7,7 +7,18 @@ namespace nst::ui
 class ControlHelp final : private juce::Timer
 {
 public:
-    explicit ControlHelp(juce::Component& ownerIn) : owner(ownerIn) { startTimerHz(60); }
+    explicit ControlHelp(juce::Component& ownerIn) : owner(ownerIn) {}
+
+    void setEnabled(bool enabled)
+    {
+        if (enabled)
+            startTimerHz(60);
+        else
+        {
+            stopTimer();
+            setText({});
+        }
+    }
 
     void setBounds(juce::Rectangle<int> area) { bounds = area; }
 
@@ -52,7 +63,7 @@ public:
 
     void updateFromPointer(juce::Component* hit, juce::Point<int> screen, juce::ModifierKeys mods, bool dragging)
     {
-        if (!mods.isCtrlDown() || !mods.isShiftDown() || hit == nullptr
+        if (hit == nullptr
             || (hit != &owner && !owner.isParentOf(hit)))
         {
             setText({});
@@ -83,12 +94,6 @@ private:
         }
 
         const auto mods = juce::ModifierKeys::getCurrentModifiersRealtime();
-        if (!mods.isCtrlDown() || !mods.isShiftDown())
-        {
-            setText({});
-            return;
-        }
-
         auto& desktop = juce::Desktop::getInstance();
         const auto mouse = desktop.getMainMouseSource();
         const auto screen = mouse.getScreenPosition().roundToInt();

@@ -39,6 +39,15 @@ inline juce::Rectangle<int> tileBottomActionBounds(juce::Rectangle<int> bounds)
     return bounds.reduced(tileInset).removeFromBottom(tileMarkerSize);
 }
 
+inline void layoutInlineActionPair(juce::Rectangle<int> strip, juce::Component& first,
+                                   juce::Component& second)
+{
+    const auto firstWidth = juce::jmax(0, strip.getWidth() - tileInnerGap) / 2;
+    first.setBounds(strip.removeFromLeft(firstWidth));
+    strip.removeFromLeft(tileInnerGap);
+    second.setBounds(strip);
+}
+
 inline juce::Rectangle<int> tileCaptionBounds(juce::Rectangle<int> bounds, bool hasRail = false,
                                              bool hasBottomAction = false)
 {
@@ -58,10 +67,12 @@ inline juce::Rectangle<int> tileMarkerBounds(juce::Rectangle<int> rail, double p
 void paintFrame(juce::Graphics&, juce::Rectangle<int>, juce::Colour);
 void paintTileFrame(juce::Graphics&, juce::Rectangle<int>);
 void paintTileRail(juce::Graphics&, juce::Rectangle<int> rail, juce::Rectangle<int> marker,
-                   bool enabled, bool interacting, bool hovered);
+                   bool enabled);
+void drawInlineActionText(juce::Graphics&, juce::Rectangle<int>, const juce::String&);
 void paintInlineAction(juce::Graphics&, juce::Rectangle<int>, const juce::String&,
                        bool enabled, bool active, bool highlighted);
-bool drawTileCaption(juce::Graphics&, const juce::String&, juce::Rectangle<int>);
+bool drawTileCaption(juce::Graphics&, const juce::String&, juce::Rectangle<int>,
+                     bool preferTwoLines = false);
 
 bool isMouseHovering(const juce::Component&) noexcept;
 juce::Colour tileCaptionFill(bool enabled, bool active, bool hovered);

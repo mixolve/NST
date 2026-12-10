@@ -12,7 +12,7 @@ ResultDragField::ResultDragField()
 
 void ResultDragField::paint(juce::Graphics& g)
 {
-    const auto inverted = hover.amount(isEnabled() && isMouseHovering(*this)) > 0.5f;
+    const auto inverted = hover.isReady(isEnabled() && isMouseHovering(*this));
     paintInlineAction(g, getLocalBounds(), "DRAG", isEnabled(), false, inverted);
 }
 

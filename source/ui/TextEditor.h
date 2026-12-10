@@ -2,13 +2,17 @@
 #include <JuceHeader.h>
 #include <memory>
 #include "ui/Uppercase.h"
+class ClipboardMenu;
+
 class CopyPasteTextEditor : public juce::TextEditor
 {
 public:
     CopyPasteTextEditor();
     void useTileStyle();
-    void beginLocalEdit(std::function<void()> onOutsideClick);
+    void beginLocalEdit(std::function<void()> onOutsideClick, ClipboardMenu* footer = nullptr);
     void endLocalEdit();
+    bool hasClipboardFooter() const { return clipboardControls != nullptr; }
+    std::function<void()> onClipboardVisibilityChanged;
     void setText(const juce::String& text, bool sendChangeMessage = true)
     { juce::TextEditor::setText(nst::ui::uppercaseText(text), sendChangeMessage); }
     ~CopyPasteTextEditor() override;
@@ -16,13 +20,13 @@ public:
     void paint(juce::Graphics&) override;
     bool keyPressed(const juce::KeyPress&) override;
     void mouseDown(const juce::MouseEvent& event) override;
-    void addPopupMenuItems(juce::PopupMenu&, const juce::MouseEvent*) override;
-    void performPopupMenuAction(int menuItemID) override;
 protected:
-    bool closeContextMenu();
     virtual bool keepsEditOnClick(const juce::MouseEvent&) const { return false; }
 
 private:
+    bool hideOwnedClipboard();
+    void toggleOwnedClipboard();
+
     class OutsideClickListener final : public juce::MouseListener
     {
     public:
@@ -42,6 +46,7 @@ private:
     juce::Component::SafePointer<juce::Component> editScope;
     OutsideClickListener outsideClicks { *this };
     std::function<void()> onOutsideClick;
-    std::unique_ptr<juce::Component> contextMenu;
+    std::unique_ptr<ClipboardMenu> ownedClipboard;
+    ClipboardMenu* clipboardControls = nullptr;
 };
 

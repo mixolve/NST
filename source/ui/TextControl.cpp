@@ -8,6 +8,9 @@ TextParameter::TextParameter(juce::String titleIn)
 {
     setWantsKeyboardFocus(false);
     setMouseClickGrabsKeyboardFocus(false);
+    clipboard.onPasteWithoutEditor = [this](const juce::String& value) { setText(value, true); };
+    clipboard.setEditor(nullptr);
+    addAndMakeVisible(clipboard);
 }
 
 void TextParameter::setText(const juce::String& next, bool notify)
@@ -24,9 +27,9 @@ void TextParameter::paint(juce::Graphics& g)
 {
     const auto enabled = isEnabled();
     const auto editing = isEditing();
-    const auto hovered = hover.amount(enabled && isMouseHovering(*this)) > 0.5f;
+    const auto hovered = hover.isReady(enabled && isMouseHovering(*this));
     const auto held = enabled && pressed && !resetReady;
-    const auto caption = tileCaptionBounds(getLocalBounds());
+    const auto caption = tileCaptionBounds(getLocalBounds(), false, true);
     paintTileFrame(g, getLocalBounds());
     g.setColour(tileCaptionFill(enabled, editing || held, hovered || resetReady));
     g.fillRect(caption);
@@ -41,10 +44,11 @@ void TextParameter::paint(juce::Graphics& g)
 
     if (hovered || held)
     {
-        const auto type = font();
         const auto display = text.isEmpty() ? juce::String::charToString(0x2014) : text;
-        g.setFont(type);
-        if (drawLoopingText(g, display, caption.reduced(tileInnerGap, 0), type))
+        // Use both caption lines for prompt previews instead of a single line.
+        // Normalize embedded line breaks so later lines are not lost in the preview.
+        const auto preview = display.replace("\r", " ").replace("\n", " ");
+        if (drawTileCaption(g, preview, caption, true))
             scheduleMarqueeRepaint(*this, marqueePending);
     }
     else if (drawTileCaption(g, title, caption))
@@ -55,7 +59,8 @@ void TextParameter::paint(juce::Graphics& g)
 
 void TextParameter::resized()
 {
-    if (editor != nullptr) editor->setBounds(tileCaptionBounds(getLocalBounds()));
+    clipboard.setBounds(tileBottomActionBounds(getLocalBounds()));
+    if (editor != nullptr) editor->setBounds(tileCaptionBounds(getLocalBounds(), false, true).reduced(gap, 2));
 }
 
 void TextParameter::mouseEnter(const juce::MouseEvent&) { repaint(); }
@@ -118,14 +123,19 @@ void TextParameter::showEditor()
 {
     editor = std::make_unique<CopyPasteTextEditor>();
     editor->useTileStyle();
+    editor->setMultiLine(true, true);
+    editor->setScrollbarsShown(false);
+    editor->setReturnKeyStartsNewLine(false);
+    editor->setIndents(0, 0);
+    editor->setBorder(juce::BorderSize<int>());
     editor->setText(text, false);
     editor->onReturnKey = [this] { finishEditing(true); };
     editor->onEscapeKey = [this] { finishEditing(false); };
     addAndMakeVisible(*editor);
     resized();
-    editor->beginLocalEdit([this] { cancelEditing(); });
+    editor->beginLocalEdit([this] { cancelEditing(); }, &clipboard);
     if (editor->isShowing()) editor->grabKeyboardFocus();
-    editor->selectAll();
+    editor->setCaretPosition(editor->getTotalNumChars());
     repaint();
 }
 
@@ -142,7 +152,6 @@ void TextParameter::finishEditing(bool commit)
     const auto entered = closing->getText();
     closing->endLocalEdit();
     closing->setVisible(false);
-    hover.inherit(isEnabled() && isMouseHovering(*this));
     repaint();
     if (commit) setText(entered, true);
 }

@@ -53,6 +53,8 @@ public:
     void setModeOptions(bool dualMode, int centerSource, int seedLeft, int seedRight);
     void setGenerationOptions(double strength, int steps, const juce::String& prompt);
     void setGuidanceOptions(double cfg, double apg, const juce::String& negativePrompt);
+    void setControlHelpEnabled(bool enabled);
+    bool getControlHelpEnabled() const { return controlHelpEnabled; }
     void setRenderFullSource(bool fullSource);
     void setChunkCount(int count);
     void setWeightsDirectory(const juce::String& path);
@@ -141,6 +143,7 @@ private:
     int savedSteps = 8;
     int savedChunkCount = 1;
     bool savedRenderFullSource = true;
+    bool controlHelpEnabled = false;
     int savedSeedRight = 0;
     int savedSeedLeft = 0;
     bool savedCenterMode = nst::defaultCenterMode;

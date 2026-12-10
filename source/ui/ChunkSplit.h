@@ -11,8 +11,13 @@ namespace nst::ui
 class ChunkSplit final : public juce::Component
 {
 public:
+    InlineActionButton help { "?", true };
+
     ChunkSplit()
     {
+        help.setClickingTogglesState(true);
+        ControlHelp::describe(help, "?. TOGGLES CONTROL HELP. HOVER OVER A CONTROL TO SEE ITS EXPLANATION.");
+        addAndMakeVisible(help);
         setInterceptsMouseClicks(false, true);
         for (size_t i = 0; i < buttons.size(); ++i)
         {
@@ -39,18 +44,30 @@ public:
             buttons[i].setToggleState(count == splitChunkCounts[i], juce::dontSendNotification);
     }
 
+    void setSplitEnabled(bool enabled)
+    {
+        for (auto& button : buttons)
+            button.setEnabled(enabled);
+    }
+
     std::function<void(int)> onChange;
 
 private:
     void resized() override
     {
         auto area = getLocalBounds();
-        for (size_t i = 0; i < buttons.size(); ++i)
+        constexpr auto cellCount = static_cast<int>(splitChunkCounts.size()) + 1;
+        const auto availableWidth = juce::jmax(0, area.getWidth() - (cellCount - 1) * tileInnerGap);
+        for (int i = 0; i < cellCount; ++i)
         {
-            buttons[i].setBounds(area.removeFromLeft(
-                (area.getWidth() - static_cast<int>(buttons.size() - i - 1) * lineWidth)
-                / static_cast<int>(buttons.size() - i)));
-            area.removeFromLeft(lineWidth);
+            const auto cellWidth = availableWidth * (i + 1) / cellCount
+                - availableWidth * i / cellCount;
+            if (i < static_cast<int>(buttons.size()))
+                buttons[static_cast<size_t>(i)].setBounds(area.removeFromLeft(cellWidth));
+            else
+                help.setBounds(area.removeFromLeft(cellWidth));
+            if (i + 1 < cellCount)
+                area.removeFromLeft(tileInnerGap);
         }
     }
 

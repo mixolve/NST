@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 #include "ui/HoverAnimation.h"
+#include "ui/ClipboardMenu.h"
 #include "ui/TextEditor.h"
 
 namespace nst::ui
@@ -34,6 +35,7 @@ private:
     const juce::String title;
     juce::String text;
     HoverAnimation hover { *this };
+    ClipboardMenu clipboard;
     std::unique_ptr<CopyPasteTextEditor> editor;
     bool pressed = false;
     bool resetReady = false;

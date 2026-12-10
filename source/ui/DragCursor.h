@@ -14,6 +14,8 @@ void showSystemCursor();
 class DragCursor final : private juce::Timer
 {
 public:
+    static constexpr int returnTimeoutMs = 40;
+    static bool isManagingPointer() noexcept { return activeCursors > 0; }
     ~DragCursor() override { end(); finishReveal(); }
     void hold(const juce::MouseEvent& event)
     {
@@ -23,6 +25,7 @@ public:
         if (!source.has_value())
         {
             source = event.source;
+            ++activeCursors;
            #if JUCE_MAC
             if (source->isMouse())
             {
@@ -57,7 +60,7 @@ public:
         // JUCE can still update the peer cursor during mouseUp.
         source->hideCursor();
         revealPending = true;
-        revealDeadline = juce::Time::getMillisecondCounterHiRes() + 40.0;
+        revealDeadline = juce::Time::getMillisecondCounterHiRes() + returnTimeoutMs;
         startTimer(10);
     }
 private:
@@ -68,6 +71,7 @@ private:
         revealPending = false;
         if (component != nullptr) component->setMouseCursor(original);
         component = nullptr;
+        --activeCursors;
         source->revealCursor();
         source->forceMouseCursorUpdate();
        #if JUCE_MAC
@@ -97,6 +101,7 @@ private:
         // The OS drag flag can drop while the button is held. Check the actual buttons to recover a missed mouseUp.
         if (!source.has_value() || !source->getCurrentModifiers().isAnyMouseButtonDown()) end();
     }
+    inline static int activeCursors = 0;
     std::optional<juce::MouseInputSource> source;
     juce::Component::SafePointer<juce::Component> component;
     juce::MouseCursor original;

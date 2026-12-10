@@ -1,7 +1,7 @@
 #pragma once
 #include "ui/NumberEditor.h"
 
-class NumericValueBox final : public juce::Component, private juce::Slider::Listener, private juce::Timer
+class NumericValueBox final : public juce::Component, private juce::Slider::Listener
 {
 public:
     explicit NumericValueBox(juce::Slider& slider) : target(slider)
@@ -33,8 +33,23 @@ public:
         const auto rail = tileRailBounds(bounds);
         const auto marker = RangeIndicator::markerBounds(bounds, target);
         const auto cursor = getLocalPoint(nullptr, juce::Desktop::getMousePosition());
-        const auto interacting = direct.isActive() || (editor != nullptr && editor->isIndicatorDragging());
-        paintTileRail(g, rail, marker, enabled, interacting, enabled && marker.contains(cursor));
+        const auto interacting = direct.isActive();
+        const auto markerHovered = enabled && marker.contains(cursor);
+        const auto hasReset = bool(onReset);
+        // Reset hover changes the interior only. The marker fill is the border.
+        paintTileRail(g, rail, marker, enabled);
+
+        const auto hovered = resetHover.isReady(hasReset && markerHovered && !interacting);
+        if (hasReset)
+        {
+            if (resetPressed || hovered)
+            {
+                g.setColour(resetPressed ? white : panelBackground);
+                g.fillRect(marker.reduced(lineWidth));
+            }
+            g.setColour(hovered && !resetPressed ? white : background);
+            drawInlineActionText(g, marker.reduced(0, lineWidth), "R");
+        }
 
         if (editing)
         {
@@ -54,8 +69,7 @@ public:
     {
         if (!isEnabled())
         {
-            stopTimer();
-            pressed = resetReady = false;
+            pressed = resetPressed = false;
             cancelDrag();
             hideEditor(true);
         }
@@ -67,61 +81,84 @@ public:
 
     void mouseDown(const juce::MouseEvent& event) override
     {
-        if (hasBottomAction && !readoutBounds().contains(event.getPosition())
-            && !nst::ui::tileRailBounds(getLocalBounds()).contains(event.getPosition()))
+        if (isResetPress(event))
+        {
+            resetPressed = true;
+            updateAppearance();
             return;
-        if (!canAdjust() || !direct.begin(event, getLocalBounds(), target)) return;
+        }
+        if (!canAdjust() || !readoutBounds().contains(event.getPosition())
+            || !direct.begin(event, getLocalBounds(), target))
+            return;
 
         pressed = true;
-        resetReady = false;
-        if (onReset && readoutBounds().contains(event.getPosition()) && !event.mods.isAnyModifierKeyDown())
-            startTimer(500);
         updateAppearance();
     }
 
     void mouseDrag(const juce::MouseEvent& event) override
     {
-        if (resetReady || !direct.isActive()) return;
-
-        if (event.getDistanceFromDragStart() >= 4) stopTimer();
+        if (resetPressed && event.getDistanceFromDragStart() >= 4)
+        {
+            resetPressed = false;
+            updateAppearance();
+        }
+        if (!direct.isActive()) return;
         direct.drag(event);
         updateAppearance();
     }
 
     void mouseUp(const juce::MouseEvent& event) override
     {
-        stopTimer();
-        const auto clicked = pressed && getLocalBounds().contains(event.getPosition())
-            && !isDragging() && !event.mouseWasDraggedSinceMouseDown();
-        const auto confirmedReset = resetReady;
-        pressed = resetReady = false;
-        direct.end(this);
-        updateAppearance();
-
-        if (confirmedReset)
+        if (std::exchange(resetPressed, false))
         {
-            // JUCE also sets its drag flag for a stationary long press.
-            if (onReset && canAdjust() && readoutBounds().contains(event.getPosition()))
+            if (isEnabled() && onReset && !event.mods.isAnyModifierKeyDown()
+                && !event.mouseWasDraggedSinceMouseDown()
+                && RangeIndicator::markerBounds(getLocalBounds(), target).contains(event.getPosition()))
+            {
                 onReset();
+                if (editor != nullptr)
+                {
+                    editor->setText(getDisplayText(), false);
+                    editor->setCaretPosition(editor->getTotalNumChars());
+                }
+            }
+            updateAppearance();
             return;
         }
 
+        const auto clicked = std::exchange(pressed, false) && getLocalBounds().contains(event.getPosition())
+            && !isDragging() && !event.mouseWasDraggedSinceMouseDown();
+        direct.end(this);
+        updateAppearance();
         if (clicked) showEditor();
     }
 
     bool isPressed() const { return pressed; }
-    bool isResetReady() const { return resetReady; }
 
     void mouseWheelMove(const juce::MouseEvent& event,const juce::MouseWheelDetails& wheel) override
     {
         const auto local=event.getEventRelativeTo(this);
-        if(canAdjust() && event.mods.isCtrlDown() && getLocalBounds().contains(local.getPosition()))
+        const auto increment = RangeIndicator::wheelIncrement(getLocalBounds(), event.mods, wheel);
+        if (!canAdjust() || target.getInterval() >= 1.0 || direct.isActive() || resetPressed || increment == 0.0
+            || !readoutBounds().contains(local.getPosition()))
         {
-            juce::Slider::ScopedDragNotification gesture(target);
-            RangeIndicator::applyWheel(target,event,wheel,wheelRemainder,lastWheelValue);
+            if (event.originalComponent == this)
+                juce::Component::mouseWheelMove(event, wheel);
             return;
         }
-        if(event.originalComponent == this) juce::Component::mouseWheelMove(event,wheel);
+
+        if (!juce::approximatelyEqual(lastWheelValue, target.getValue()))
+            wheelRemainder = 0.0;
+        const auto desired = juce::jlimit(0.0, 1.0,
+            RangeIndicator::rangePosition(target) + wheelRemainder + increment);
+        const auto next = target.getNormalisableRange().snapToLegalValue(RangeIndicator::valueAt(target, desired));
+        if (!juce::approximatelyEqual(next, target.getValue()))
+        {
+            juce::Slider::ScopedDragNotification gesture(target);
+            target.setValue(next, juce::sendNotificationSync);
+        }
+        lastWheelValue = target.getValue();
+        wheelRemainder = desired - RangeIndicator::rangePosition(target);
     }
     bool isBeingEdited() const { return editor!=nullptr; }
     void showEditor()
@@ -130,7 +167,7 @@ public:
         cancelDrag();
         editor=std::make_unique<ValueEditor>();
         editor->setIndicatorAnchor(this);
-        editor->setTarget(target);
+        editor->onClipboardVisibilityChanged = [this] { resized(); repaint(); };
         editor->useTileStyle();
         editor->setText(target.getTextFromValue(target.getValue()),false);
         editor->onReturnKey = [this]
@@ -169,7 +206,7 @@ public:
 private:
     juce::Rectangle<int> readoutBounds() const
     {
-        return nst::ui::tileCaptionBounds(getLocalBounds(), true, hasBottomAction);
+        return nst::ui::tileCaptionBounds(getLocalBounds(), true, hasBottomAction || (editor != nullptr && editor->hasClipboardFooter()));
     }
 
     bool canAdjust() const
@@ -186,19 +223,19 @@ private:
         if (onAppearanceChanged) onAppearanceChanged();
     }
 
-    void timerCallback() override
+    bool isResetPress(const juce::MouseEvent& event)
     {
-        stopTimer();
-        if (!pressed || !isEnabled() || isDragging()) return;
-
-        resetReady = true;
-        cancelDrag();
+        return isEnabled() && !isCurrentlyBlockedByAnotherModalComponent() && onReset
+            && event.mods.isLeftButtonDown() && !event.mods.isPopupMenu()
+            && !event.mods.isAnyModifierKeyDown()
+            && RangeIndicator::markerBounds(getLocalBounds(), target).contains(event.getPosition());
     }
 
     juce::Slider& target;
     RangeIndicator direct;
+    HoverAnimation resetHover { *this };
     std::unique_ptr<ValueEditor> editor;
     bool hasBottomAction = false;
     double wheelRemainder=0.0,lastWheelValue=0.0;
-    bool pressed = false, resetReady = false;
+    bool pressed = false, resetPressed = false;
 };
